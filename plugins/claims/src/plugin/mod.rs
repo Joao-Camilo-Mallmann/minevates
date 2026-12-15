@@ -1,0 +1,256 @@
+//! Pumpkin WASM glue for Claims.
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
+
+use mcsv_common as c;
+use pumpkin_plugin_api::command::CommandSender;
+use pumpkin_plugin_api::permission::{Permission, PermissionDefault, PermissionLevel};
+use pumpkin_plugin_api::permissions::{FS_READ_DATA, FS_WRITE_DATA};
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::scheduler::SchedulerExt;
+use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, register_plugin};
+
+use crate::land::{self, Book, Claim, Config, Ledger, Problem};
+
+mod commands;
+mod events;
+mod tool;
+mod visual;
+
+pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(super) const NS: &str = "claims";
+pub(super) const PREFIX: &str = "&8[&bClaims&8]&r ";
+pub(super) const PLAYER_VERBS: &[&str] = &[
+    "claim", "abandonclaim", "abandonallclaims", "trust", "containertrust", "accesstrust", "untrust", "trustlist", "claimslist", "claimlist",
+    "claiminfo", "claimexplosions",
+];
+pub(super) const ADMIN_VERBS: &[&str] = &["deleteclaim", "ignoreclaims", "adjustclaimblocks", "transferclaim"];
+
+/// What a player is doing with the claim tool, and the marker blocks they are being shown.
+#[derive(Default)]
+pub(super) struct Session {
+    pub(super) first: Option<(String, i32, i32)>,
+    /// Claim being resized and the corner that stays.
+    pub(super) resize: Option<(u64, (i32, i32))>,
+    /// MINEVATES PATCH: claim IDs pinned for 20 s after explicit actions (`/claim`, `/claiminfo`, stick).
+    pub(super) pinned: HashMap<u64, u64>,
+    /// MINEVATES PATCH: client-side fake `gold_block` at the center of each displayed claim.
+    pub(super) center_marks: HashMap<(i32, i32, i32), u16>,
+    /// MINEVATES PATCH: suppress re-sending a broken/clicked center block for a few seconds.
+    pub(super) suppressed_centers: HashMap<(i32, i32, i32), u64>,
+    /// MINEVATES PATCH: last claim id the player stood in, for enter/leave action bar notices.
+    pub(super) last_claim: Option<u64>,
+    pub(super) last_click: Option<((i32, i32, i32), u64)>,
+    /// MINEVATES PATCH: global tool/stick click cooldown (ms), `/claim max` cooldown, and action-bar dedup.
+    pub(super) last_click_ms: u64,
+    pub(super) last_max_at: u64,
+    pub(super) last_bar: (String, u64),
+    pub(super) last_deny_at: u64,
+}
+
+pub(super) struct State {
+    pub(super) cfg: Config,
+    pub(super) book: Book,
+    pub(super) ledgers: BTreeMap<String, Ledger>,
+    pub(super) sessions: HashMap<String, Session>,
+    /// Admins who switched protection off for themselves.
+    pub(super) ignoring: HashSet<String>,
+    /// Arrows in flight: arrow entity id to (shooter entity id, forget after this second).
+    pub(super) arrows: HashMap<i32, (i32, u64)>,
+    pub(super) dirty: bool,
+    pub(super) secs: u64,
+    pub(super) gold_block: u16,
+    /// MINEVATES PATCH: short-lived cache of `get_top_block_y` per `(dim, x, z)` to avoid chunk/lookup spikes.
+    pub(super) top_y_cache: HashMap<(String, i32, i32), (i32, u64)>,
+    /// Player key to (clan tag, asked at this second), from the Clans plugin.
+    pub(super) clans: HashMap<String, (Option<String>, u64)>,
+}
+
+pub(super) static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+/// Never blocks: WASM has one thread and Pumpkin calls handlers from inside host calls.
+pub(super) fn try_lock() -> Option<std::sync::MutexGuard<'static, Option<State>>> {
+    match STATE.try_lock() {
+        Ok(g) => Some(g),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+pub(super) fn key(p: &Player) -> String {
+    let id = p.get_id();
+    format!("{:016x}{:016x}", id.high, id.low)
+}
+
+pub(super) fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+pub(super) fn load() -> Config {
+    c::load_config::<Config>("config.toml").cleaned()
+}
+
+pub(super) fn save(st: &mut State) {
+    c::save_json("claims.json", &st.book);
+    c::save_json("players.json", &st.ledgers);
+    st.dirty = false;
+}
+
+pub(super) fn tr<'a>(th: bool, thai: &'a str, english: &'a str) -> &'a str {
+    if th { thai } else { english }
+}
+
+pub(super) fn free(st: &State, k: &str) -> i64 {
+    land::free_blocks(&st.cfg, st.ledgers.get(k), st.book.used(k))
+}
+
+pub(super) fn problem(th: bool, p: &Problem) -> String {
+    match p {
+        Problem::World => tr(th, "&cโลกนี้จองที่ดินไม่ได้", "&cNao e possivel criar Terreno neste mundo").to_owned(),
+        Problem::TooNarrow(n) => format!("&c{} {n} {}", tr(th, "ที่ดินต้องกว้างอย่างน้อย", "O Terreno precisa ter pelo menos"), tr(th, "บล็อก", "blocos de largura")),
+        Problem::TooSmall(n) => format!("&c{} {n} {}", tr(th, "ที่ดินต้องมีพื้นที่อย่างน้อย", "O Terreno precisa cobrir pelo menos"), tr(th, "บล็อก", "blocos")),
+        Problem::TooBig => tr(th, "&cที่ดินใหญ่เกินไป", "&cEsse Terreno e grande demais").to_owned(),
+        Problem::Overlaps(who) => format!("&c{} {who}", tr(th, "ทับที่ดินของ", "Isso invade o Terreno de")),
+        Problem::NeedBlocks(n) => format!("&c{} {n} {}", tr(th, "บล็อกจองไม่พอ ขาดอีก", "Blocos de Terreno insuficientes, faltam"), tr(th, "บล็อก", "blocos")),
+        Problem::TooMany(n) => format!("&c{} {n} {}", tr(th, "จองได้ไม่เกิน", "No maximo"), tr(th, "ที่", "Terrenos por jogador")),
+    }
+}
+
+/// MINEVATES PATCH: concise error text for the live action bar.
+pub(super) fn short_problem(th: bool, p: &Problem) -> String {
+    match p {
+        Problem::World => tr(th, "โลกนี้จองไม่ได้", "Mundo bloqueado").to_owned(),
+        Problem::TooNarrow(n) => format!("{} {n}", tr(th, "กว้างอย่างน้อย", "Minimo de largura:")),
+        Problem::TooSmall(n) => format!("{} {n}", tr(th, "พื้นที่อย่างน้อย", "Area minima:")),
+        Problem::TooBig => tr(th, "ใหญ่เกินไป", "Grande demais").to_owned(),
+        Problem::Overlaps(who) => format!("{} {who}", tr(th, "ทับของ", "Invade")),
+        Problem::NeedBlocks(n) => format!("{} {n} {}", tr(th, "ขาดอีก", "Faltam"), tr(th, "บล็อก", "blocos")),
+        Problem::TooMany(n) => format!("{} {n} {}", tr(th, "ได้สูงสุด", "Limite de"), tr(th, "ที่", "terrenos")),
+    }
+}
+
+pub(super) fn describe(th: bool, cl: &Claim) -> String {
+    format!(
+        "&f{} &7{} {}x{} ({} {}) &7x {}..{} z {}..{}",
+        cl.owner_name,
+        tr(th, "· ขนาด", "· tamanho"),
+        cl.x2 - cl.x1 + 1,
+        cl.z2 - cl.z1 + 1,
+        cl.area(),
+        tr(th, "บล็อก", "blocos"),
+        cl.x1, cl.x2, cl.z1, cl.z2
+    )
+}
+
+/// Both players are in the same clan. Asks the Clans plugin, at most every 30 s per player.
+pub(super) fn same_clan(st: &mut State, a: &str, b: &str) -> bool {
+    let mut tag = |k: &str| {
+        let now = c::now_secs();
+        if let Some((t, at)) = st.clans.get(k)
+            && now < at + 30
+        {
+            return t.clone();
+        }
+        let t = c::ipc("clans", &serde_json::json!({ "kind": "clan", "player": k })).and_then(|v| v.get("tag")?.as_str().map(str::to_owned));
+        st.clans.insert(k.to_owned(), (t.clone(), now));
+        t
+    };
+    let ta = tag(a);
+    ta.is_some() && ta == tag(b)
+}
+
+pub(super) fn is_admin(sender: &CommandSender) -> bool {
+    c::has_perm(sender, &format!("{NS}:admin"))
+}
+
+struct Claims;
+
+impl Plugin for Claims {
+    fn new() -> Self {
+        Claims
+    }
+
+    fn metadata(&self) -> PluginMetadata {
+        PluginMetadata {
+            name: NS.into(),
+            version: VERSION.into(),
+            authors: vec!["MCSV".into()],
+            description: "Land claims by MCSV".into(),
+            dependencies: vec![],
+            permissions: vec![FS_READ_DATA.into(), FS_WRITE_DATA.into()],
+        }
+    }
+
+    fn on_load(&self, context: Context) -> Result<(), String> {
+        c::init_data_dir(context.get_data_folder());
+        for (node, default) in [("claim", PermissionDefault::Allow), ("admin", PermissionDefault::Op(PermissionLevel::Three))] {
+            let _ = context.register_permission(&Permission { node: format!("{NS}:{node}"), description: "Claims".into(), default, children: vec![] });
+        }
+        let mut book: Book = c::load_json("claims.json").unwrap_or_default();
+        book.reindex();
+        let ledgers: BTreeMap<String, Ledger> = c::load_json("players.json").unwrap_or_default();
+        // `send_block_change` takes a block STATE id, not a block id
+        let id_of = |name: &str| pumpkin_plugin_api::world::get_block_by_name(name).map_or(0, |b| b.default_state_id);
+        c::log_info(&format!("{} claims", book.claims.len()));
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
+            cfg: load(),
+            book,
+            ledgers,
+            sessions: HashMap::new(),
+            ignoring: HashSet::new(),
+            arrows: HashMap::new(),
+            dirty: false,
+            secs: 0,
+            gold_block: id_of("gold_block"),
+            top_y_cache: HashMap::new(),
+            clans: HashMap::new(),
+        });
+        c::save_json("status.json", &serde_json::json!({ "version": VERSION, "loaded_at": c::now_secs() }));
+
+        commands::register(&context);
+        events::register(&context)?;
+        context.schedule_repeating_task(20, 20, visual::on_tick);
+        Ok(())
+    }
+
+    /// Other plugins ask before they change the world for a player (furniture, graves):
+    /// `{"kind":"may","player":<uuid hex>,"name":<name>,"world":<dimension>,"x","z","need":
+    /// "build"|"container"|"access"}` answers `{"ok":true,"allowed":bool,"owner":<name or null>}`.
+    /// Nothing is said to the player; the asker does that.
+    fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
+        let v: serde_json::Value = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
+        let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default();
+        if text("kind") != "may" {
+            return Err(format!("unknown kind {}", text("kind")));
+        }
+        let need = match text("need") {
+            "access" => land::ACCESS,
+            "container" => land::CONTAINER,
+            _ => land::BUILD,
+        };
+        let (Some(x), Some(z)) = (v.get("x").and_then(serde_json::Value::as_f64), v.get("z").and_then(serde_json::Value::as_f64)) else { return Err("x and z are missing".into()) };
+        let mut guard = try_lock().ok_or("busy")?;
+        let st = guard.as_mut().ok_or("not loaded")?;
+        let player = text("player").replace('-', "").to_ascii_lowercase();
+        let answer = match st.book.at(text("world"), x.floor() as i32, z.floor() as i32).cloned() {
+            None => serde_json::json!({ "ok": true, "allowed": true, "owner": null }),
+            Some(cl) => {
+                let allowed = st.ignoring.contains(&player)
+                    || cl.level_of(&player, &text("name").to_lowercase()) >= need
+                    || (!player.is_empty() && cl.trust.get(land::CLAN).copied().unwrap_or(0) >= need && same_clan(st, &player, &cl.owner));
+                serde_json::json!({ "ok": true, "allowed": allowed, "owner": cl.owner_name })
+            }
+        };
+        serde_json::to_vec(&answer).map_err(|e| e.to_string())
+    }
+
+    fn on_unload(&self, _context: Context) -> Result<(), String> {
+        if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+            save(st);
+        }
+        c::remove_file("status.json");
+        Ok(())
+    }
+}
+
+register_plugin!(Claims);

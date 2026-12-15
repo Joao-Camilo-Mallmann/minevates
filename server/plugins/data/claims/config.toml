@@ -21,3 +21,8 @@ breed-limit = true
 breed-max-same = 40
 breed-max-total = 80
 breed-radius = 32.0
+# Visualizacao: raio (em blocos) do radar de terrenos ao segurar a pa de ouro ou graveto,
+# e espacamento (em blocos) das marcas na borda (cantos sempre aparecem).
+view-radius = 48
+outline-step = 4
+exclusive-tool = true

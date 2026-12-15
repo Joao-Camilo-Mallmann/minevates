@@ -51,6 +51,27 @@ pub struct Config {
     /// Most animals of any kind within `breed-radius` blocks (0 = no limit).
     pub breed_max_total: u32,
     pub breed_radius: f64,
+    /// MINEVATES PATCH: radius in blocks for nearby claim radar when holding a claim tool.
+    #[serde(default = "default_view_radius")]
+    pub view_radius: i32,
+    /// MINEVATES PATCH: spacing in blocks along claim edges (corners always shown).
+    #[serde(default = "default_outline_step")]
+    pub outline_step: i32,
+    /// MINEVATES PATCH: require the dedicated unbreakable claim shovel (`/claim pa`) instead of any golden shovel.
+    #[serde(default = "default_exclusive_tool")]
+    pub exclusive_tool: bool,
+}
+
+fn default_view_radius() -> i32 {
+    48
+}
+
+fn default_outline_step() -> i32 {
+    4
+}
+
+fn default_exclusive_tool() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -77,6 +98,9 @@ impl Default for Config {
             breed_max_same: 40,
             breed_max_total: 80,
             breed_radius: 32.0,
+            view_radius: default_view_radius(),
+            outline_step: default_outline_step(),
+            exclusive_tool: default_exclusive_tool(),
         }
     }
 }
@@ -91,6 +115,9 @@ impl Config {
         self.min_area = self.min_area.clamp(1, 10_000);
         self.claim_radius = self.claim_radius.clamp(1, 100);
         self.breed_radius = self.breed_radius.clamp(4.0, 64.0);
+        // MINEVATES PATCH: clamp visual radar and outline spacing.
+        self.view_radius = self.view_radius.clamp(16, 96);
+        self.outline_step = self.outline_step.clamp(1, 10);
         self.claim_tool = short(&self.claim_tool).to_lowercase();
         self.inspect_tool = short(&self.inspect_tool).to_lowercase();
         self.worlds = self.worlds.iter().map(|w| short(w).to_lowercase()).filter(|w| !w.is_empty()).collect();
@@ -165,7 +192,7 @@ impl Claim {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Problem {
     World,
     TooNarrow(i32),
@@ -185,6 +212,9 @@ pub struct Ledger {
     /// Given or taken by admins.
     #[serde(default)]
     pub bonus: i64,
+    /// MINEVATES PATCH: unix timestamp of last `/claim pa` grant (persistent cooldown).
+    #[serde(default)]
+    pub last_tool: u64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -312,6 +342,125 @@ impl Book {
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Claim> {
         self.claims.iter_mut().find(|c| c.id == id)
     }
+
+    /// MINEVATES PATCH: dry-run of creating a claim between two corners, for live preview.
+    pub fn preview_create(&self, cfg: &Config, owner: &str, dim: &str, a: (i32, i32), b: (i32, i32), free: i64) -> Preview {
+        let ((x1, x2), (z1, z2)) = (order(a.0, b.0), order(a.1, b.1));
+        let (width, depth) = (x2 - x1 + 1, z2 - z1 + 1);
+        let area = i64::from(width) * i64::from(depth);
+        let mut problem = self.check(cfg, dim, (x1, z1, x2, z2), None).err();
+        if problem.is_none() && cfg.max_claims > 0 && self.count(owner) >= cfg.max_claims as usize {
+            problem = Some(Problem::TooMany(cfg.max_claims));
+        }
+        if problem.is_none() && area > free {
+            problem = Some(Problem::NeedBlocks(area - free));
+        }
+        Preview { x1, z1, x2, z2, width, depth, area, cost: area, problem }
+    }
+
+    /// MINEVATES PATCH: dry-run of resizing claim `id`, for live preview.
+    pub fn preview_resize(&self, cfg: &Config, id: u64, fixed: (i32, i32), to: (i32, i32), free: i64) -> Option<Preview> {
+        let cl = self.claims.iter().find(|c| c.id == id)?;
+        let ((x1, x2), (z1, z2)) = (order(fixed.0, to.0), order(fixed.1, to.1));
+        let (width, depth) = (x2 - x1 + 1, z2 - z1 + 1);
+        let area = i64::from(width) * i64::from(depth);
+        let cost = area - cl.area();
+        let mut problem = self.check(cfg, &cl.dim, (x1, z1, x2, z2), Some(id)).err();
+        if problem.is_none() && cost > free {
+            problem = Some(Problem::NeedBlocks(cost - free));
+        }
+        Some(Preview { x1, z1, x2, z2, width, depth, area, cost, problem })
+    }
+
+    /// MINEVATES PATCH: largest square `/claim <r>` centered at `(x, z)` that fits both free blocks and neighbors.
+    pub fn max_square_radius(&self, cfg: &Config, owner: &str, dim: &str, x: i32, z: i32, free: i64) -> Result<MaxSquare, Problem> {
+        if !cfg.world_ok(dim) {
+            return Err(Problem::World);
+        }
+        if cfg.max_claims > 0 && self.count(owner) >= cfg.max_claims as usize {
+            return Err(Problem::TooMany(cfg.max_claims));
+        }
+        if let Some(cl) = self.at(dim, x, z) {
+            return Err(Problem::Overlaps(cl.owner_name.clone()));
+        }
+        if free < cfg.min_area {
+            return Err(Problem::NeedBlocks(cfg.min_area - free));
+        }
+        let r_max = (MAX_SIDE - 1) / 2;
+        let max_side_by_blocks = (free as f64).sqrt().floor() as i32;
+        let mut r_blocks = ((max_side_by_blocks - 1) / 2).max(0).min(r_max);
+        while r_blocks > 0 {
+            let s = i64::from(r_blocks * 2 + 1);
+            if s * s <= free {
+                break;
+            }
+            r_blocks -= 1;
+        }
+        let mut min_neighbor_r = r_max;
+        let mut blocking_owner: Option<String> = None;
+        for c in self.claims.iter().filter(|c| c.dim == dim) {
+            let cap = (c.distance(x, z) - 1).max(0);
+            if cap < min_neighbor_r {
+                min_neighbor_r = cap;
+                blocking_owner = Some(c.owner_name.clone());
+            }
+        }
+        let r = r_max.min(r_blocks).min(min_neighbor_r);
+        let limited_by_neighbor = min_neighbor_r < r_blocks && min_neighbor_r <= r_max;
+        let side = r * 2 + 1;
+        let area = i64::from(side) * i64::from(side);
+        if side < cfg.min_width || area < cfg.min_area {
+            if limited_by_neighbor {
+                if let Some(who) = blocking_owner {
+                    return Err(Problem::Overlaps(who));
+                }
+            }
+            return Err(if side < cfg.min_width {
+                Problem::TooNarrow(cfg.min_width)
+            } else {
+                Problem::TooSmall(cfg.min_area)
+            });
+        }
+        Ok(MaxSquare { radius: r, side, area, limited_by_neighbor })
+    }
+
+    /// MINEVATES PATCH: claims in `dim` within `radius` blocks of `(x, z)`, sorted closest first.
+    pub fn nearby(&self, dim: &str, x: i32, z: i32, radius: i32) -> Vec<&Claim> {
+        let mut list: Vec<(&Claim, i32)> = self
+            .claims
+            .iter()
+            .filter(|c| c.dim == dim)
+            .filter_map(|c| {
+                let d = c.distance(x, z);
+                (d <= radius).then_some((c, d))
+            })
+            .collect();
+        list.sort_by_key(|(_, d)| *d);
+        list.into_iter().map(|(c, _)| c).collect()
+    }
+}
+
+/// MINEVATES PATCH: result of a dry-run claim creation or resize.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Preview {
+    pub x1: i32,
+    pub z1: i32,
+    pub x2: i32,
+    pub z2: i32,
+    pub width: i32,
+    pub depth: i32,
+    pub area: i64,
+    pub cost: i64,
+    pub problem: Option<Problem>,
+}
+
+/// MINEVATES PATCH: result of `Book::max_square_radius`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaxSquare {
+    pub radius: i32,
+    pub side: i32,
+    pub area: i64,
+    pub limited_by_neighbor: bool,
 }
 
 /// Claim blocks a player has left.
@@ -423,6 +572,66 @@ pub fn outline(c: &Claim) -> Vec<(i32, i32, bool)> {
     out
 }
 
+/// MINEVATES PATCH: positions to light up a rectangle with configurable `step`, O(visible perimeter)
+/// viewport culling around `center` within `max_dist`, and symmetrical `cap` on total markers.
+pub fn outline_rect(x1: i32, z1: i32, x2: i32, z2: i32, step: i32, center: Option<(i32, i32)>, max_dist: i32, cap: usize) -> Vec<(i32, i32, bool)> {
+    if cap == 0 {
+        return Vec::new();
+    }
+    let step = step.max(1);
+    let in_range = |x: i32, z: i32| center.is_none_or(|(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= max_dist);
+    let mut out = Vec::new();
+    for &(cx, cz) in &[(x1, z1), (x1, z2), (x2, z1), (x2, z2)] {
+        if out.len() >= cap {
+            return out;
+        }
+        if in_range(cx, cz) && !out.iter().any(|&(ox, oz, _)| ox == cx && oz == cz) {
+            out.push((cx, cz, true));
+        }
+    }
+    let (x_start, x_end) = match center {
+        Some((cx, _)) => {
+            let min_x = (x1 + step).max(cx - max_dist);
+            let rem = (min_x - x1).rem_euclid(step);
+            let snapped = if rem == 0 { min_x } else { min_x + (step - rem) };
+            (snapped, (x2 - 1).min(cx + max_dist))
+        }
+        None => (x1 + step, x2 - 1),
+    };
+    let (z_start, z_end) = match center {
+        Some((_, cz)) => {
+            let min_z = (z1 + step).max(cz - max_dist);
+            let rem = (min_z - z1).rem_euclid(step);
+            let snapped = if rem == 0 { min_z } else { min_z + (step - rem) };
+            (snapped, (z2 - 1).min(cz + max_dist))
+        }
+        None => (z1 + step, z2 - 1),
+    };
+    let mut x = x_start;
+    let mut z = z_start;
+    while out.len() < cap && (x <= x_end || z <= z_end) {
+        if x <= x_end {
+            if in_range(x, z1) && out.len() < cap {
+                out.push((x, z1, false));
+            }
+            if z2 != z1 && in_range(x, z2) && out.len() < cap {
+                out.push((x, z2, false));
+            }
+            x += step;
+        }
+        if z <= z_end {
+            if in_range(x1, z) && out.len() < cap {
+                out.push((x1, z, false));
+            }
+            if x2 != x1 && in_range(x2, z) && out.len() < cap {
+                out.push((x2, z, false));
+            }
+            z += step;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -517,7 +726,7 @@ mod tests {
     #[test]
     fn blocks_and_rules() {
         let cfg = Config::default().cleaned();
-        let mut l = Ledger { name: "Amy".into(), accrued: 0.0, bonus: 50 };
+        let mut l = Ledger { name: "Amy".into(), accrued: 0.0, bonus: 50, last_tool: 0 };
         assert_eq!(free_blocks(&cfg, None, 0), 400);
         for _ in 0..90 {
             accrue(&cfg, &mut l);
@@ -539,5 +748,77 @@ mod tests {
         assert_eq!(marks.iter().filter(|m| m.2).count(), 4);
         assert!(marks.contains(&(10, 0, false)) && marks.contains(&(20, 9, false)) && marks.len() == 8);
         assert!(c.is_corner(25, 0) && !c.is_corner(10, 0));
+    }
+
+    #[test]
+    fn preview_and_max_square() {
+        let cfg = Config::default().cleaned();
+        let mut b = book_with(&cfg);
+        b.create(&cfg, "bob", "Bob", OW, (30, 0), (49, 19), 1000, 1).unwrap();
+
+        // Preview create: valid, too narrow, too small, overlaps neighbor, need blocks
+        let ok = b.preview_create(&cfg, "cat", OW, (-30, -30), (-11, -11), 400);
+        assert_eq!((ok.width, ok.depth, ok.area, ok.cost, ok.problem), (20, 20, 400, 400, None));
+        assert_eq!(b.preview_create(&cfg, "cat", OW, (-30, -30), (-28, -10), 400).problem, Some(Problem::TooNarrow(5)));
+        assert_eq!(b.preview_create(&cfg, "cat", OW, (-30, -30), (-24, -24), 400).problem, Some(Problem::TooSmall(100)));
+        assert_eq!(b.preview_create(&cfg, "cat", OW, (15, 0), (25, 19), 400).problem, Some(Problem::Overlaps("Amy".into())));
+        assert_eq!(b.preview_create(&cfg, "cat", OW, (-30, -30), (-11, -11), 350).problem, Some(Problem::NeedBlocks(50)));
+
+        // Preview resize: grow valid, shrink negative cost, overlap, need blocks
+        let grow = b.preview_resize(&cfg, 1, (0, 0), (24, 19), 100).unwrap();
+        assert_eq!((grow.area, grow.cost, grow.problem), (500, 100, None));
+        let shrink = b.preview_resize(&cfg, 1, (0, 0), (9, 9), 0).unwrap();
+        assert_eq!((shrink.area, shrink.cost, shrink.problem), (100, -300, None));
+        assert_eq!(b.preview_resize(&cfg, 1, (0, 0), (35, 19), 9999).unwrap().problem, Some(Problem::Overlaps("Bob".into())));
+        assert_eq!(b.preview_resize(&cfg, 1, (0, 0), (24, 19), 99).unwrap().problem, Some(Problem::NeedBlocks(1)));
+
+        // Max square in open wilderness: limited by free blocks (625 -> 25x25 -> r=12)
+        let open = b.max_square_radius(&cfg, "cat", OW, -200, -200, 625).unwrap();
+        assert_eq!(open, MaxSquare { radius: 12, side: 25, area: 625, limited_by_neighbor: false });
+
+        // Max square near neighbor: Amy is at x=0..19, z=0..19; standing at (25, 10) gives d=6 -> max r=5 (11x11)
+        // Bob is at x=30..49 -> distance from (25, 10) to Bob is 5 -> cap = 4 (9x9, area 81 < 100)!
+        assert_eq!(b.max_square_radius(&cfg, "cat", OW, 25, 10, 5000), Err(Problem::Overlaps("Bob".into())));
+        // Standing at (-8, 10): distance to Amy (x1=0) is 8 -> max r=7 (15x15, area 225)
+        let near = b.max_square_radius(&cfg, "cat", OW, -8, 10, 5000).unwrap();
+        assert_eq!(near, MaxSquare { radius: 7, side: 15, area: 225, limited_by_neighbor: true });
+
+        // Standing inside an existing claim
+        assert_eq!(b.max_square_radius(&cfg, "cat", OW, 5, 5, 5000), Err(Problem::Overlaps("Amy".into())));
+
+        // Wrong world
+        let only = Config { worlds: vec!["minecraft:overworld".into()], ..Config::default() }.cleaned();
+        assert_eq!(b.max_square_radius(&only, "cat", "minecraft:the_end", 0, 0, 5000), Err(Problem::World));
+    }
+
+    #[test]
+    fn nearby_and_outline_rect() {
+        let cfg = Config::default().cleaned();
+        let mut b = book_with(&cfg);
+        b.create(&cfg, "bob", "Bob", OW, (30, 0), (49, 19), 1000, 1).unwrap();
+        b.create(&cfg, "cat", "Cat", "minecraft:the_nether", (0, 0), (19, 19), 1000, 1).unwrap();
+
+        let near: Vec<u64> = b.nearby(OW, 26, 10, 10).into_iter().map(|c| c.id).collect();
+        // Distance to Bob (id 2) is 4, to Amy (id 1) is 7
+        assert_eq!(near, vec![2, 1]);
+        assert!(b.nearby("minecraft:the_end", 0, 0, 100).is_empty());
+
+        // outline_rect with step=2 and deduplicated 1x1 corners
+        let single = outline_rect(5, 5, 5, 5, 2, None, 100, 50);
+        assert_eq!(single, vec![(5, 5, true)]);
+
+        let rect = outline_rect(0, 0, 6, 4, 2, None, 100, 50);
+        assert_eq!(rect.iter().filter(|m| m.2).count(), 4);
+        assert!(rect.contains(&(2, 0, false)) && rect.contains(&(4, 4, false)) && rect.contains(&(0, 2, false)));
+
+        // Viewport culling around center and symmetrical capping on large rectangles
+        let culled = outline_rect(0, 0, 100, 100, 2, Some((0, 0)), 10, 50);
+        assert!(culled.iter().all(|&(x, z, _)| x <= 10 && z <= 10));
+        assert!(culled.contains(&(0, 0, true)) && !culled.contains(&(100, 100, true)));
+        assert!(culled.iter().any(|&(x, z, _)| x == 0 && z > 0 && z <= 10));
+
+        let capped = outline_rect(0, 0, 100, 100, 2, Some((0, 0)), 100, 12);
+        assert_eq!(capped.len(), 12);
+        assert!(capped.iter().any(|&(x, z, c)| !c && (x == 0 || x == 100) && z > 0));
     }
 }

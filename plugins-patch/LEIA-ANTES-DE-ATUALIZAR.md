@@ -1,9 +1,9 @@
 # Minevates: plugins modificados (leia antes de atualizar)
 
 Nenhum plugin do servidor é o oficial puro. Dez são a versão 0.10.1 da coleção
-https://github.com/artmasster/pumpkin-plugins com alterações nossas: `basics`, `clans`
-e `graves` mudam de comportamento (marcado no código com `MINEVATES PATCH`), e
-`blocklog`, `claims`, `login`, `perms`, `regions`, `rewards` e `skins` só foram
+https://github.com/artmasster/pumpkin-plugins com alterações nossas: `basics`, `claims`,
+`clans` e `graves` mudam de comportamento (marcado no código com `MINEVATES PATCH`),
+e `blocklog`, `login`, `perms`, `regions`, `rewards` e `skins` só foram
 traduzidos. Dois são nossos por inteiro: `oldpvp` e `eventos`. O `scripts` é o
 oficial. O código de todos está na pasta `plugins/` do repositório do Minevates:
 o commit `758fd35` é a coleção oficial sem mudanças, e os commits seguintes são as
@@ -154,6 +154,18 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   (`discord-webhook`), só no painel: é segredo. Precisa de `fs.read.data`,
   `fs.write.data`, `http.outbound` e `network.dns` no `pumpkin.toml`. Instalado
   em 11/12/2026 com `relampago-ligado = false` (só testes).
+- `claims`: visualização aprimorada de terrenos e ferramenta exclusiva. A pá de
+  ouro de terreno (`/claim pa`, indestrutível, cooldown de 5 min, bloqueada para
+  quebra, dano, drop e armazenamento/derretimento em baús/fornalhas; controlada
+  por `exclusive-tool = true`) liga o radar automático ao redor
+  (`view-radius = 48`) a cada 2 s com orçamento de 100 pacotes de partículas
+  (`outline-step = 4`, pilares de 2 partículas nos cantos, visível também em
+  cavernas) e cores por relação: verde (seu), azul/ciano (amigo/clan) e
+  vermelho (outro jogador). O graveto continua inspecionando no clique. Mostra
+  bloco de ouro visual no centro apenas em blocos sólidos seguros, prévia ao
+  vivo em partículas ao demarcar ou redimensionar, `/claim cancelar`, `/claim max`
+  (cooldown de 5 s), aviso na barra de ação ao entrar/sair de terrenos e
+  autocomplete nativo (Tab).
 
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
 não tem cor de tag.
@@ -165,7 +177,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `c4385e74cf544b877cf01d5aaff5ff2d043c429c363415d3cf4c26157a89aa8c`
+  sha256 `9cd21855a2829720e30c64c358ea3c09d8210132b02042a3d1d2cabfa6cd6552`
 - `clans-0.10.1-minevates.wasm`
   sha256 `2924f48818e359c5f86c492d2fe738caebe775915ba8e57a2a5d924731d0eebd`
 - `eventos-minevates.wasm`

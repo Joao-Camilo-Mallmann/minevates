@@ -1,0 +1,528 @@
+//! Protection event handlers for Claims.
+use mcsv_common as c;
+use pumpkin_plugin_api::common::BlockPos;
+use pumpkin_plugin_api::events::{
+    BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
+    BlockSpreadEvent, CreatureSpawnEvent, EntityBreedEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
+    InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerDropItemEvent,
+    PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent, SignChangeEvent,
+};
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::{Context, Server};
+
+use crate::land;
+
+use super::tool::{held, holding_exclusive_shovel, is_exclusive_shovel, is_holding_claim_tool, offhand_exclusive_shovel, tool_click};
+use super::visual::{clear_center_marks, reset_center_at, show};
+use super::{NS, PREFIX, describe, key, now_ms, same_clan, tr, try_lock};
+
+fn deny(p: &Player, th: bool, owner: &str) {
+    c::action_bar(p, &format!("&c{} {owner}", tr(th, "ที่นี่เป็นที่ดินของ", "Este Terreno pertence a")));
+}
+
+/// May this player do something needing `need` at this column? Says why not.
+fn may(p: &Player, x: i32, z: i32, need: u8) -> bool {
+    // MINEVATES PATCH: fail closed if the state lock is busy.
+    let Some(guard) = try_lock() else { return false };
+    let Some(st) = guard.as_ref() else { return true };
+    let dim = p.get_world().get_dimension();
+    let Some(cl) = st.book.at(&dim, x, z) else { return true };
+    let k = key(p);
+    if st.ignoring.contains(&k) || cl.level_of(&k, &p.get_name().to_lowercase()) >= need {
+        return true;
+    }
+    let (owner, owner_name, clan_level) = (cl.owner.clone(), cl.owner_name.clone(), cl.trust.get(land::CLAN).copied().unwrap_or(0));
+    let mut guard = guard;
+    let Some(st) = guard.as_mut() else { return false };
+    if clan_level >= need && same_clan(st, &k, &owner) {
+        return true;
+    }
+    let th = st.cfg.thai();
+    st.sessions.entry(k).or_default().last_deny_at = c::now_secs();
+    deny(p, th, &owner_name);
+    false
+}
+
+type Data<E> = <E as FromIntoEvent>::Data;
+
+macro_rules! needs_build {
+    ($handler:ident, $event:ty, $player:expr, $pos:expr) => {
+        struct $handler;
+        impl EventHandler<$event> for $handler {
+            fn handle(&self, _server: Server, mut e: Data<$event>) -> Data<$event> {
+                let player: fn(&Data<$event>) -> Option<&Player> = $player;
+                let pos: fn(&Data<$event>) -> (i32, i32) = $pos;
+                let (x, z) = pos(&e);
+                if player(&e).is_some_and(|p| !may(p, x, z, land::BUILD)) {
+                    e.cancelled = true;
+                }
+                e
+            }
+        }
+    };
+}
+
+struct OnBreak;
+impl EventHandler<BlockBreakEvent> for OnBreak {
+    fn handle(&self, _server: Server, mut e: Data<BlockBreakEvent>) -> Data<BlockBreakEvent> {
+        // MINEVATES PATCH: the dedicated claim shovel never breaks blocks, and breaking a fake center gold block resyncs it.
+        if let Some(p) = e.player.as_ref() {
+            reset_center_at(p, (e.block_pos.x, e.block_pos.y, e.block_pos.z));
+            if holding_exclusive_shovel(p) {
+                e.cancelled = true;
+                c::action_bar(p, "&7A Pa de Terreno nao quebra blocos");
+                return e;
+            }
+            if !may(p, e.block_pos.x, e.block_pos.z, land::BUILD) {
+                e.cancelled = true;
+            }
+        }
+        e
+    }
+}
+
+needs_build!(OnPlace, BlockPlaceEvent, |e| Some(&e.player), |e| (e.block_pos.x, e.block_pos.z));
+needs_build!(OnBucketEmpty, PlayerBucketEmptyEvent, |e| Some(&e.player), |e| (e.block_pos.x, e.block_pos.z));
+needs_build!(OnBucketFill, PlayerBucketFillEvent, |e| Some(&e.player), |e| (e.block_pos.x, e.block_pos.z));
+needs_build!(OnSign, SignChangeEvent, |e| Some(&e.player), |e| (e.block_pos.x, e.block_pos.z));
+needs_build!(OnSpawnEgg, CreatureSpawnEvent, |e| e.player.as_ref(), |e| (e.position.0.floor() as i32, e.position.2.floor() as i32));
+
+struct OnInteract;
+impl EventHandler<PlayerInteractEvent> for OnInteract {
+    fn handle(&self, _server: Server, mut e: Data<PlayerInteractEvent>) -> Data<PlayerInteractEvent> {
+        // MINEVATES PATCH: block vanilla shovel actions without breaking mining/eating when held in offhand.
+        let p = &e.player;
+        let main_ex = holding_exclusive_shovel(p);
+        let off_ex = offhand_exclusive_shovel(p);
+        if main_ex && !matches!(e.action, InteractAction::RightClickBlock) {
+            e.cancelled = true;
+            return e;
+        }
+        let (InteractAction::RightClickBlock, Some(at)) = (&e.action, &e.clicked_pos) else { return e };
+        let (x, y, z) = (at.x, at.y, at.z);
+        let item = held(p);
+        let (tool, stick) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
+            Some(st) => (is_holding_claim_tool(&st.cfg, p), item == st.cfg.inspect_tool),
+            None => {
+                if main_ex || (off_ex && item.is_empty()) {
+                    e.cancelled = true;
+                }
+                return e;
+            }
+        };
+        if tool || stick {
+            if tool && !p.has_permission(&format!("{NS}:claim")) {
+                if main_ex {
+                    e.cancelled = true;
+                }
+                return e;
+            }
+            e.cancelled = true;
+            let Some(mut guard) = try_lock() else { return e };
+            let Some(st) = guard.as_mut() else { return e };
+            // Global 200 ms anti-spam cooldown (also absorbs double-hand click packets)
+            let now = now_ms();
+            let session = st.sessions.entry(key(p)).or_default();
+            if now.saturating_sub(session.last_click_ms) < 200 {
+                return e;
+            }
+            session.last_click_ms = now;
+            session.last_click = Some(((x, y, z), now));
+            if tool {
+                tool_click(st, p, x, z);
+            } else {
+                let th = st.cfg.thai();
+                let here = st.book.at(&p.get_world().get_dimension(), x, z).cloned();
+                match here {
+                    Some(cl) => {
+                        show(st, p, &cl);
+                        c::tell(p, &format!("{PREFIX}&e{} {}", tr(th, "ที่ดินของ", "Terreno de"), describe(th, &cl)));
+                    }
+                    None => c::tell(p, &format!("{PREFIX}&7{}", tr(th, "ตรงนี้ยังไม่มีใครจอง", "Ninguem criou Terreno aqui"))),
+                }
+            }
+            return e;
+        }
+        if main_ex || (off_ex && item.is_empty()) {
+            e.cancelled = true;
+            return e;
+        }
+        reset_center_at(p, (x, y, z));
+        if land::is_bucket(&item) {
+            // The fluid lands beside the clicked block: nobody pours across a border
+            if [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| !may(p, x + dx, z + dz, land::BUILD)) {
+                e.cancelled = true;
+            }
+            return e;
+        }
+        let need = land::block_needs(&e.block).max(if land::item_changes_world(&item) { land::BUILD } else { 0 });
+        if need > 0 && !may(p, x, z, need) {
+            e.cancelled = true;
+        }
+        e
+    }
+}
+
+/// Explosions carry no world, so a claim at these columns in any dimension counts.
+fn blast_blocked(x: i32, z: i32) -> bool {
+    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_explosions && st.book.claims.iter().any(|cl| !cl.explosions && cl.distance(x, z) <= 6))
+}
+
+struct OnEntityExplode;
+impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
+    fn handle(&self, _server: Server, mut e: Data<EntityExplodeEvent>) -> Data<EntityExplodeEvent> {
+        if blast_blocked(e.position.0.floor() as i32, e.position.2.floor() as i32) {
+            e.cancelled = true;
+        }
+        e
+    }
+}
+
+struct OnBlockExplode;
+impl EventHandler<BlockExplodeEvent> for OnBlockExplode {
+    fn handle(&self, _server: Server, mut e: Data<BlockExplodeEvent>) -> Data<BlockExplodeEvent> {
+        if blast_blocked(e.block_pos.x, e.block_pos.z) {
+            e.cancelled = true;
+        }
+        e
+    }
+}
+
+/// Water and lava may not run from outside a claim into it. The event has no world: the world is
+/// the one where the source block really is a fluid.
+struct OnFlow;
+impl EventHandler<BlockFromToEvent> for OnFlow {
+    fn handle(&self, server: Server, mut e: Data<BlockFromToEvent>) -> Data<BlockFromToEvent> {
+        let Some(guard) = try_lock() else { return e };
+        let Some(st) = guard.as_ref() else { return e };
+        if !st.cfg.protect_fluids || st.book.claims.is_empty() {
+            return e;
+        }
+        let (from, to) = ((e.from_pos.x, e.from_pos.z), (e.to_pos.x, e.to_pos.z));
+        let mut dims: Vec<&str> = st.book.claims.iter().filter(|cl| cl.covers(to.0, to.1) && !cl.covers(from.0, from.1)).map(|cl| cl.dim.as_str()).collect();
+        dims.dedup();
+        if dims.is_empty() {
+            return e;
+        }
+        for world in server.get_all_worlds() {
+            if !dims.contains(&world.get_dimension().as_str()) {
+                continue;
+            }
+            let source = world.get_block(BlockPos { x: e.from_pos.x, y: e.from_pos.y, z: e.from_pos.z }).name;
+            if source.contains("water") || source.contains("lava") {
+                e.cancelled = true;
+                break;
+            }
+        }
+        e
+    }
+}
+
+/// A piston outside every claim but right beside one could push blocks into it.
+fn piston_blocked(x: i32, z: i32) -> bool {
+    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+        st.cfg.protect_pistons && !st.book.claims.iter().any(|cl| cl.covers(x, z)) && st.book.near_any(x, z, 13).is_some()
+    })
+}
+
+struct OnPistonOut;
+impl EventHandler<BlockPistonExtendEvent> for OnPistonOut {
+    fn handle(&self, _server: Server, mut e: Data<BlockPistonExtendEvent>) -> Data<BlockPistonExtendEvent> {
+        if piston_blocked(e.block_pos.x, e.block_pos.z) {
+            e.cancelled = true;
+        }
+        e
+    }
+}
+
+struct OnPistonIn;
+impl EventHandler<BlockPistonRetractEvent> for OnPistonIn {
+    fn handle(&self, _server: Server, mut e: Data<BlockPistonRetractEvent>) -> Data<BlockPistonRetractEvent> {
+        if piston_blocked(e.block_pos.x, e.block_pos.z) {
+            e.cancelled = true;
+        }
+        e
+    }
+}
+
+struct OnBurn;
+impl EventHandler<BlockBurnEvent> for OnBurn {
+    fn handle(&self, _server: Server, mut e: Data<BlockBurnEvent>) -> Data<BlockBurnEvent> {
+        let Some(guard) = try_lock() else { return e };
+        let Some(st) = guard.as_ref() else { return e };
+        if st.cfg.protect_fire && !st.book.claims.is_empty() && st.book.at(&e.target_world.get_dimension(), e.block_pos.x, e.block_pos.z).is_some() {
+            e.cancelled = true;
+        }
+        e
+    }
+}
+
+/// Fire may not spread from outside a claim into it.
+struct OnSpread;
+impl EventHandler<BlockSpreadEvent> for OnSpread {
+    fn handle(&self, _server: Server, mut e: Data<BlockSpreadEvent>) -> Data<BlockSpreadEvent> {
+        let Some(guard) = try_lock() else { return e };
+        let Some(st) = guard.as_ref() else { return e };
+        if !st.cfg.protect_fire || st.book.claims.is_empty() {
+            return e;
+        }
+        let dim = e.target_world.get_dimension();
+        let target = st.book.at_id(&dim, e.target_pos.x, e.target_pos.z);
+        if target.is_some() && target != st.book.at_id(&dim, e.source_pos.x, e.source_pos.z) {
+            let source = e.target_world.get_block(BlockPos { x: e.source_pos.x, y: e.source_pos.y, z: e.source_pos.z }).name;
+            if source.contains("fire") {
+                e.cancelled = true;
+            }
+        }
+        e
+    }
+}
+
+/// The entity with this id near a player: its kind and block column. Entities carry no world or
+/// position in their events, so we look around the player who touched them.
+fn nearby(p: &Player, id: i32, reach: f64) -> Option<(String, i32, i32)> {
+    p.as_entity().get_nearby_entities(reach, reach, reach).into_iter().find(|e| e.get_id() as i32 == id).map(|e| {
+        let pos = e.get_position();
+        (land::snake(&format!("{:?}", e.get_type())), pos.0.floor() as i32, pos.2.floor() as i32)
+    })
+}
+
+/// Hitting animals, decorations and other players on claimed land.
+struct OnHit;
+impl EventHandler<EntityDamageByEntityEvent> for OnHit {
+    fn handle(&self, server: Server, mut e: Data<EntityDamageByEntityEvent>) -> Data<EntityDamageByEntityEvent> {
+        let players = server.get_all_players();
+        // MINEVATES PATCH: the dedicated claim shovel never deals damage.
+        if let Some(attacker) = players.iter().find(|p| p.as_entity().get_id() as i32 == e.damager_id) {
+            if holding_exclusive_shovel(attacker) {
+                e.cancelled = true;
+                c::action_bar(attacker, "&7A Pa de Terreno nao causa dano");
+                return e;
+            }
+        }
+        let (entities, pvp, any) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
+            Some(st) => (st.cfg.protect_entities, st.cfg.claim_pvp, !st.book.claims.is_empty()),
+            None => return e,
+        };
+        if !any || (!entities && pvp) {
+            return e;
+        }
+        // A player's own hit, or an arrow whose shooter we saw; a mob's hit is not ours to judge
+        let shot_by = try_lock().as_ref().and_then(|g| g.as_ref()).and_then(|st| st.arrows.get(&e.damager_id).map(|(shooter, _)| *shooter));
+        let damager = shot_by.unwrap_or(e.damager_id);
+        let Some(attacker) = players.iter().find(|p| p.as_entity().get_id() as i32 == damager) else { return e };
+        if let Some(victim) = players.iter().find(|p| p.as_entity().get_id() as i32 == e.entity_id) {
+            if pvp {
+                return e;
+            }
+            let (pos, dim) = (victim.get_position(), victim.get_world().get_dimension());
+            let on_claim = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.book.at(&dim, pos.0.floor() as i32, pos.2.floor() as i32).is_some());
+            if on_claim {
+                e.cancelled = true;
+                let th = try_lock().as_ref().and_then(|g| g.as_ref()).is_none_or(|st| st.cfg.thai());
+                c::action_bar(attacker, tr(th, "&cในที่ดินที่มีเจ้าของ ผู้เล่นทำร้ายกันไม่ได้", "&cProibido lutar em Terreno com dono"));
+            }
+            return e;
+        }
+        if !entities {
+            return e;
+        }
+        // An arrow reaches much further than a hand
+        if let Some((kind, x, z)) = nearby(attacker, e.entity_id, if shot_by.is_some() { 96.0 } else { 8.0 }) {
+            let need = land::entity_needs(&kind);
+            if need > 0 && !may(attacker, x, z, need) {
+                e.cancelled = true;
+            }
+        }
+        e
+    }
+}
+
+/// Remember who shot an arrow, so its hit can be judged like the shooter's own.
+struct OnLaunch;
+impl EventHandler<ProjectileLaunchEvent> for OnLaunch {
+    fn handle(&self, _server: Server, e: Data<ProjectileLaunchEvent>) -> Data<ProjectileLaunchEvent> {
+        if let (Some(shooter), Some(st)) = (e.shooter_id, try_lock().as_mut().and_then(|g| g.as_mut())) {
+            let now = c::now_secs();
+            if st.arrows.len() >= 4096 {
+                st.arrows.retain(|_, (_, until)| *until > now);
+                if st.arrows.len() >= 4096 {
+                    if let Some((&oldest_id, _)) = st.arrows.iter().min_by_key(|(_, (_, until))| *until) {
+                        st.arrows.remove(&oldest_id);
+                    }
+                }
+            }
+            st.arrows.insert(e.entity_id, (shooter, now + 60));
+        }
+        e
+    }
+}
+
+/// Right-clicking animals, boats, item frames and armor stands on claimed land.
+struct OnUseEntity;
+impl EventHandler<PlayerInteractEntityEvent> for OnUseEntity {
+    fn handle(&self, _server: Server, mut e: Data<PlayerInteractEntityEvent>) -> Data<PlayerInteractEntityEvent> {
+        // MINEVATES PATCH: the dedicated claim shovel has no entity interaction.
+        if holding_exclusive_shovel(&e.player) {
+            e.cancelled = true;
+            return e;
+        }
+        let on = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_entities && !st.book.claims.is_empty());
+        if !on {
+            return e;
+        }
+        if let Some((kind, x, z)) = nearby(&e.player, e.entity_id, 8.0) {
+            let need = land::entity_needs(&kind);
+            if need > 0 && !may(&e.player, x, z, need) {
+                e.cancelled = true;
+            }
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: no calf when the pen around the parents is full; players nearby are told why.
+struct OnBreed;
+impl EventHandler<EntityBreedEvent> for OnBreed {
+    fn handle(&self, server: Server, mut e: Data<EntityBreedEvent>) -> Data<EntityBreedEvent> {
+        let Some(cfg) = try_lock().as_ref().and_then(|g| g.as_ref()).map(|st| st.cfg.clone()) else { return e };
+        if !cfg.breed_limit {
+            return e;
+        }
+        // The event has ids only; someone fed the parents, so look around the players
+        let players = server.get_all_players();
+        let Some(mother) = players.iter().find_map(|p| p.as_entity().get_nearby_entities(32.0, 32.0, 32.0).into_iter().find(|x| x.get_id() as i32 == e.mother_id))
+        else {
+            return e;
+        };
+        let kind = land::snake(&format!("{:?}", mother.get_type()));
+        let r = cfg.breed_radius;
+        let (mut same, mut total) = (0, 0);
+        for other in mother.get_nearby_entities(r, r, r) {
+            let k = land::snake(&format!("{:?}", other.get_type()));
+            if land::is_animal(&k) {
+                total += 1;
+                same += u32::from(k == kind);
+            }
+        }
+        if let Some(why) = land::breed_blocked(&cfg, &kind, same, total) {
+            e.cancelled = true;
+            let at = mother.get_position();
+            let world = mother.get_world().get_dimension();
+            for p in &players {
+                if p.get_world().get_dimension() == world && c::game::dist2(p.get_position(), at) <= 64.0 {
+                    c::tell(&p, &why);
+                }
+            }
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: prevent dropping the exclusive claim shovel (prevents infinite gold-nugget farm).
+struct OnDrop;
+impl EventHandler<PlayerDropItemEvent> for OnDrop {
+    fn handle(&self, _server: Server, mut e: Data<PlayerDropItemEvent>) -> Data<PlayerDropItemEvent> {
+        if land::short(&e.item_name).eq_ignore_ascii_case("golden_shovel") && holding_exclusive_shovel(&e.player) {
+            e.cancelled = true;
+            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: prevent storing/smelting the exclusive claim shovel in chests/furnaces/anvils or dropping from cursor.
+struct OnInventoryClick;
+impl EventHandler<InventoryClickEvent> for OnInventoryClick {
+    fn handle(&self, _server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
+        let hotbar_exclusive = u8::try_from(e.hotbar_button)
+            .ok()
+            .filter(|&b| b < 9)
+            .and_then(|b| e.player.get_inventory_item(b))
+            .as_ref()
+            .is_some_and(is_exclusive_shovel);
+        let touches_exclusive = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel)
+            || e.cursor.as_ref().is_some_and(is_exclusive_shovel)
+            || hotbar_exclusive;
+        if !touches_exclusive {
+            return e;
+        }
+        if e.raw_slot == -999 && e.cursor.as_ref().is_some_and(is_exclusive_shovel) {
+            e.cancelled = true;
+            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
+        } else if e.window_type.is_some() {
+            e.cancelled = true;
+            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser guardada ou derretida");
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: clear client-side center markers on respawn so they resync cleanly.
+struct OnRespawn;
+impl EventHandler<PlayerRespawnEvent> for OnRespawn {
+    fn handle(&self, _server: Server, e: Data<PlayerRespawnEvent>) -> Data<PlayerRespawnEvent> {
+        if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+            if let Some(session) = st.sessions.get_mut(&key(&e.player)) {
+                session.center_marks.clear();
+                session.suppressed_centers.clear();
+            }
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: clear client-side center markers and stale resize on world change.
+struct OnWorldChange;
+impl EventHandler<PlayerChangedWorldEvent> for OnWorldChange {
+    fn handle(&self, _server: Server, e: Data<PlayerChangedWorldEvent>) -> Data<PlayerChangedWorldEvent> {
+        if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+            if let Some(session) = st.sessions.get_mut(&key(&e.player)) {
+                clear_center_marks(&e.player, session);
+                session.suppressed_centers.clear();
+                session.resize = None;
+            }
+        }
+        e
+    }
+}
+
+struct OnLeave;
+impl EventHandler<PlayerLeaveEvent> for OnLeave {
+    fn handle(&self, _server: Server, e: Data<PlayerLeaveEvent>) -> Data<PlayerLeaveEvent> {
+        if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+            let k = key(&e.player);
+            st.sessions.remove(&k);
+            st.ignoring.remove(&k);
+        }
+        e
+    }
+}
+
+pub(super) fn register(context: &Context) -> Result<(), String> {
+    // Blocking: these cancel
+    context.register_event_handler(OnBreak, EventPriority::Normal, true)?;
+    context.register_event_handler(OnPlace, EventPriority::Normal, true)?;
+    context.register_event_handler(OnInteract, EventPriority::Normal, true)?;
+    context.register_event_handler(OnDrop, EventPriority::Normal, true)?;
+    context.register_event_handler(OnInventoryClick, EventPriority::Normal, true)?;
+    context.register_event_handler(OnBucketEmpty, EventPriority::Normal, true)?;
+    context.register_event_handler(OnBucketFill, EventPriority::Normal, true)?;
+    context.register_event_handler(OnSign, EventPriority::Normal, true)?;
+    context.register_event_handler(OnSpawnEgg, EventPriority::Normal, true)?;
+    context.register_event_handler(OnEntityExplode, EventPriority::Normal, true)?;
+    context.register_event_handler(OnBlockExplode, EventPriority::Normal, true)?;
+    context.register_event_handler(OnFlow, EventPriority::Normal, true)?;
+    context.register_event_handler(OnPistonOut, EventPriority::Normal, true)?;
+    context.register_event_handler(OnPistonIn, EventPriority::Normal, true)?;
+    context.register_event_handler(OnBurn, EventPriority::Normal, true)?;
+    context.register_event_handler(OnSpread, EventPriority::Normal, true)?;
+    context.register_event_handler(OnHit, EventPriority::Normal, true)?;
+    context.register_event_handler(OnUseEntity, EventPriority::Normal, true)?;
+    context.register_event_handler(OnBreed, EventPriority::Normal, true)?;
+    context.register_event_handler(OnLaunch, EventPriority::Normal, false)?;
+    context.register_event_handler(OnRespawn, EventPriority::Normal, false)?;
+    context.register_event_handler(OnWorldChange, EventPriority::Normal, false)?;
+    context.register_event_handler(OnLeave, EventPriority::Normal, false)?;
+    Ok(())
+}
