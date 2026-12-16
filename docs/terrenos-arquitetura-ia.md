@@ -7,13 +7,13 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 ## 1. Mapa de arquivos
 
 - `plugins/claims/src/land.rs` — lógica pura (sem API do Pumpkin), testável via `cargo test -p claims`:
-  - `Config` (`view_radius = 48` clamp `16..=96`, `outline_step = 4` clamp `1..=10`, `exclusive_tool = true`, `max_particles = 100` clamp `20..=200`, `refresh_seconds = 1` clamp `1..=4`, `adjacent_margin = 4` clamp `1..=48`, `center_markers = false`).
+  - `Config` (`view_radius = 16` clamp `8..=48`, `outline_step = 4` clamp `1..=10`, `exclusive_tool = true`, `max_particles = 100` clamp `20..=200`, `refresh_seconds = 1` clamp `1..=4`, `adjacent_margin = 4` clamp `1..=48`, `center_markers = false`).
   - `Ledger` (`accrued`, `bonus`, `last_tool: u64` para cooldown persistente do `/claim pa`).
-  - `Book::preview_create`, `Book::preview_resize`, `Book::max_square_radius`, `Book::nearby_indices` / `Book::nearby` (índice `HashMap<String, HashMap<(i32, i32), Vec<usize>>>` sem alocação de chave por busca), `Book::visible_claim_indices` / `Book::visible_claims` (atual + adjacentes) e `Book::version` para invalidação de cache.
+  - `Book::preview_create`, `Book::preview_resize`, `Book::max_square_radius` (retorna `blocking_claim`), `Book::nearby_indices` / `Book::nearby` (índice `HashMap<String, HashMap<(i32, i32), Vec<usize>>>` sem alocação de chave por busca), `Book::visible_claim_indices` / `Book::visible_claims` (busca adjacentes pelas faixas de chunks da borda do terreno atual, funcionando para terrenos >32 blocos) e `Book::version` para invalidação de cache.
   - `outline_rect(x1, z1, x2, z2, step, center, max_dist, cap)`, `adaptive_step`, `claim_budget_share`, `slice_points` (fatiamento determinístico por coordenadas do mundo) — algoritmo `O(perímetro visível)` com janela `[centro ± max_dist]`.
 - `plugins/claims/src/plugin/mod.rs` — `Claims` (`Plugin`), `STATE: Mutex<Option<State>>`, `Session` (inclui `radar_on` do `/claim ver` e cache `last_max_sq`), `State` (`ticks`, `secs`), scheduler a cada 10 ticks (0,5 s), helpers compartilhados (`try_lock`, `problem`, `short_problem`, `clan_tag`, `same_clan`, etc.).
 - `plugins/claims/src/plugin/tool.rs` — criação e detecção da Pá de Terreno (`claim_shovel`, `is_exclusive_shovel`, `holding_exclusive_shovel`, `offhand_exclusive_shovel`, `has_exclusive_shovel`) e `tool_click` (com revalidação de existência, dimensão e posse no resize).
-- `plugins/claims/src/plugin/visual.rs` — `Relation` (`Mine`, `Clan`, `Trusted`, `Other`), `inspect_claim_fields`, `particles_for_rel` (4 pares únicos de forma + paleta acessível a daltônicos), `format_claim_bar`, `spawn_rect_particles` (parede de 3 blocos `Y-1..=Y+1` na altura do jogador: `count = 3` nos cantos e `count = 2` nas bordas, 1 pacote/ponto), `show_with_budget`, `show`, `on_tick`.
+- `plugins/claims/src/plugin/visual.rs` — `Relation` (`Mine`, `Clan`, `Trusted`, `Other`, usando `direct_level_of` para não confundir `/trust public` com amigo e exibindo `[Admin]` à parte no modo `ignoreclaims`), `inspect_claim_fields`, `particles_for_rel`, `format_claim_bar`, `spawn_rect_particles` (parede de 3 blocos `Y-1..=Y+1` na altura do jogador: `count = 3` nos cantos e `count = 2` nas bordas, 1 pacote/ponto, recorte `PARTICLE_RENDER_DIST = 32`), `show_with_budget`, `show`, `on_tick`.
 - `plugins/claims/src/plugin/commands.rs` — `run`, `Cmd` e `register` (árvore Brigadier com `CommandNode::literal`).
 - `plugins/claims/src/plugin/events.rs` — `may` (fail-closed), `OnBreak`, `OnPlace`, `OnInteract`, `OnDrop`, `OnInventoryClick`, `OnRespawn`, `OnWorldChange`, `OnHit`, `OnLaunch`, `OnUseEntity`, `OnBreed`, `OnLeave`, `register`.
 - `server/plugins/data/claims/config.toml` — espelho da configuração do servidor.
@@ -36,8 +36,9 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 - Componentes: `DataComponent::Unbreakable`, `DataComponent::EnchantmentGlintOverride = [1]`, nome `&6&lPa de Terreno` e lore.
 - **Anti-farm de ouro / anti-duplicação:**
   - `has_exclusive_shovel` checa slots `0..36` e `Hand::Left` (mão secundária).
-  - `OnDrop` (`PlayerDropItemEvent`) cancela drop da pá.
-  - `OnInventoryClick` (`InventoryClickEvent`) cancela movimentação/hotbar-swap quando `e.window_type.is_some()` (impede guardar em baú/ender chest ou derreter em fornalha/funil) e cancela `raw_slot == -999` com pá no cursor.
+  - `OnDrop` (`PlayerDropItemEvent`) cancela drop da pá na mão principal ou via `Q` sobre outro slot do inventário (exceto quando o jogador segura explicitamente uma pá de ouro comum).
+  - `OnInventoryClick` (`InventoryClickEvent`) cancela movimentação/hotbar-swap quando `e.window_type.is_some()` (impede guardar em baú/ender chest ou derreter em fornalha/funil), cancela `ClickType::Drop | ClickType::ControlDrop`, `raw_slot == -999` e a grade 2×2 do inventário (`raw_slot in 0..=4`).
+  - `OnDeath` (`PlayerDeathEvent`, prioridade `Normal`) remove a pá antes do `graves` (`Lowest`) se `keepInventory` estiver desligado.
   - `Ledger::last_tool` aplica cooldown persistente de **300 s** por jogador.
 - **Isolamento de uso:**
   - `OnBreak`: cancela quebra de bloco com a pá.
@@ -55,15 +56,16 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 ## 4. Orçamentos de desempenho (anti-lag)
 
 - **`on_tick` (2 Hz / 10 ticks):**
-  - Radar automático roda **somente** quando `is_holding_claim_tool(&st.cfg, p)` ou `/claim ver` (`session.radar_on`) está ativo (graveto só exibe no clique via `show`).
-  - Mostra apenas o terreno atual + até 4 vizinhos adjacentes dentro de `adjacent_margin` (4 blocos), ou até 4 mais próximos em área livre, via `Book::visible_claim_indices` (sem clonar `Claim`/`BTreeMap`).
-  - Emissão fatiada (*smooth*): cada ciclo de `refresh_seconds` (1..=4 s, padrão **1 s**) é dividido em fatias de 0,5 s (`slice_points` por coordenada fixa do mundo), escalonadas por jogador, com orçamento por fatia `(max_particles / total_slices).max(1)` e recorte em `view_radius.min(32)`.
+  - Visualização por proximidade roda **somente** quando `is_holding_claim_tool(&st.cfg, p)` ou `/claim ver` (`session.radar_on`) está ativo (graveto só exibe no clique via `show`).
+  - Mostra apenas o terreno atual + até 4 vizinhos adjacentes dentro de `adjacent_margin` (4 blocos), ou em área livre até 4 terrenos próximos dentro de `view_radius` (16 blocos), via `Book::visible_claim_indices` (sem clonar `Claim`/`BTreeMap`).
+  - Emissão fatiada (*smooth*): cada ciclo de `refresh_seconds` (1..=4 s, padrão **1 s**) é dividido em fatias de 0,5 s (`slice_points` por coordenada fixa do mundo), escalonadas por jogador, com orçamento por fatia `(max_particles / total_slices).max(1)` e recorte de renderização em `PARTICLE_RENDER_DIST = 32`.
+  - `max_square_radius` na HUD ao caminhar em área livre é recalculado no máximo a cada 1 s (`full_second`) ou quando `dim`, saldo ou `book.version` mudam.
   - Parede *outlined* de 3 blocos (`Y-1..=Y+1`) na altura do jogador com **1 pacote por ponto** (`count = 3` nos cantos, `count = 2` nas bordas), sem chamadas de `get_top_block_y` quando `center_markers = false`.
   - `center_markers = false` (padrão): pula completamente `cached_top_y`, `world.get_block` e `sync_center_marks` (custo zero). Quando ativado (`true`), usa concreto colorido e guarda anti-desync (`reset_center_at` + `suppressed_centers`).
   - Action bar (`send_hud` e enter/leave): só envia e atualiza `last_claim` se `now >= last_deny_at + 2`.
 - **Comandos e cliques:**
   - Cooldown global de **200 ms** por jogador (`session.last_click_ms`) em `OnInteract` para pá/graveto.
-  - `/claim max`: cooldown de **5 s** por jogador (`session.last_max_at`), limitado a **3 terrenos** e orçamento compartilhado de `max_particles` via `show_with_budget` + `claim_budget_share`.
+  - `/claim max`: cooldown de **5 s** por jogador (`session.last_max_at`), limitado a **3 terrenos** (incluindo o vizinho que limita `blocking_claim` se estiver fora de `view_radius`) e orçamento compartilhado de `max_particles` via `show_with_budget` + `claim_budget_share`.
 
 ---
 

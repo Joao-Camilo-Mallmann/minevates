@@ -8,7 +8,7 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 
 1. **Pá de Terreno exclusiva (`/claim pa`):** agora existe uma pá de ouro própria só para terrenos, indestrutível e que não quebra blocos nem dá dano.
 2. **Bordas *outlined* de 3 blocos (só você vê):** ao segurar a Pá de Terreno (ou ligar manualmente com `/claim ver`), as bordas e os cantos dos terrenos próximos aparecem em uma parede de partículas de **3 blocos de altura** (`Y-1`, `Y`, `Y+1` na sua camada) com formatos e cores distintos — ninguém mais vê o que aparece para você.
-3. **Apenas atual + adjacentes (transição suave):** para evitar poluição e lag em áreas com muitos terrenos, o radar mostra o terreno onde você está e os vizinhos diretamente adjacentes, emitindo as partículas de forma contínua e suave (sem rajadas e sem piscar).
+3. **Proximidade adjacente (atual + vizinhos até 4 blocos):** para evitar poluição e lag em áreas com muitos terrenos, ao segurar a Pá de Terreno ou ativar `/claim ver`, você vê apenas o terreno onde está e os vizinhos diretamente adjacentes (até 4 blocos); em área livre, mostra apenas terrenos bem próximos (até 16 blocos), emitindo as partículas de forma contínua e suave (sem rajadas e sem piscar).
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
 5. **Tamanho máximo respeitando vizinhos (`/claim max`):** mostra qual é o maior `/claim <raio>` possível no lugar onde você está, já descontando vizinhos próximos e seu saldo de blocos.
 6. **Barra de ação com dono e clã:** ao entrar em um terreno, a barra acima dos corações mostra quem é o dono, a tag do clã e se o terreno é seu, do seu clã, de amigo ou de outro jogador.
@@ -25,7 +25,7 @@ Para não depender apenas de cor, cada relação usa uma combinação distinta d
 | **Seu terreno** | Brilho ciano (`Glow`) | Pilar branco (`EndRod`) | `[Seu] Seu terreno` |
 | **Mesmo clã** | Chama azul (`SoulFireFlame`) | Corações (`Heart`) | `[Cla TAG] Terreno de <dono>` |
 | **Amigo (`/trust`)** | Estrela dourada (`WaxOn`) | Brilho mágico (`EnchantedHit`) | `[Amigo] Terreno de <dono>` |
-| **Terreno de outro jogador** | Chama laranja (`Flame`) | Alerta (`AngryVillager`) | `[Outro] Terreno de <dono>` |
+| **Terreno de outro jogador** | Chama laranja (`Flame`) | Alerta (`AngryVillager`) | `[Outro] Terreno de <dono>` (ou `(acesso)` se `public`) |
 | **Prévia válida** (pode criar/aumentar) | Floco branco (`Snowflake`) | Pilar branco (`EndRod`) | `Previa: ... \| OK` |
 | **Prévia inválida** (invade vizinho, pequena demais ou sem saldo) | Fumaça (`Smoke`) | Alerta (`AngryVillager`) | `Previa: ... \| <motivo>` |
 
@@ -50,14 +50,14 @@ Para não depender apenas de cor, cada relação usa uma combinação distinta d
 ## Avisos importantes (para evitar problemas)
 
 - **A Pá de Terreno não serve para mais nada:** ela não quebra blocos, não machuca ninguém, não abre caminho na terra e não apaga fogueira. Na mão esquerda (secundária), ela também não atrapalha você de minerar, comer ou abrir baús com a mão principal.
-- **Não dá para dropar, guardar nem derreter a pá:** para impedir que alguém pegue várias pás e derreta na fornalha para farmar ouro (ou lote o chão de itens), a pá não pode ser jogada no chão nem colocada em baús, ender chests, fornalhas, funis ou bigornas. Além disso, o `/claim pa` tem espera de **5 minutos** entre um pedido e outro.
-- **Sem poluição nem lag:** o radar automático só liga quando você segura a Pá de Terreno (ou ativa `/claim ver`), mostra apenas o terreno atual e os vizinhos adjacentes, atualiza de forma contínua e fatiada por jogador e mostra tudo só para você. Ao guardar a pá (com `/claim ver` desligado), a tela limpa sozinha.
+- **Não dá para dropar, guardar nem derreter a pá:** para impedir que alguém pegue várias pás e derreta na fornalha para farmar ouro (ou lote o chão de itens), a pá não pode ser jogada no chão (nem pela tecla `Q` dentro do inventário ou na grade 2×2), some ao morrer (se `keepInventory` estiver desligado) e não pode ser colocada em baús, ender chests, fornalhas, funis ou bigornas. Além disso, o `/claim pa` tem espera de **5 minutos** entre um pedido e outro.
+- **Sem poluição nem lag:** a visualização por proximidade só liga quando você segura a Pá de Terreno (ou ativa `/claim ver`), mostra apenas o terreno atual e os vizinhos adjacentes (ou terrenos até 16 blocos em área livre), atualiza de forma contínua e fatiada por jogador e mostra tudo só para você. Ao guardar a pá (com `/claim ver` desligado), a tela limpa sozinha.
 
 ---
 
 ## Configurações para a administração (`server/plugins/data/claims/config.toml`)
 
-- `view-radius = 48` — raio em blocos para o recorte das bordas ao segurar a pá ou com `/claim ver`.
+- `view-radius = 16` — raio em blocos para exibição de terrenos próximos em área livre ao segurar a pá ou com `/claim ver` (o recorte visual das partículas de prévia e terrenos ativos vai até 32 blocos).
 - `outline-step = 4` — distância base em blocos entre cada partícula na borda (escala automaticamente quando há muitos terrenos).
 - `exclusive-tool = true` — exige a Pá de Terreno (`/claim pa`) em vez de aceitar qualquer pá de ouro comum.
 - `max-particles = 100` — orçamento máximo de pacotes de partículas por jogador por ciclo completo.

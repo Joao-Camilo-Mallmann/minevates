@@ -21,10 +21,10 @@ breed-limit = true
 breed-max-same = 40
 breed-max-total = 80
 breed-radius = 32.0
-# Visualizacao: raio (em blocos) do radar de terrenos ao segurar a Pa de Terreno (ou /claim ver),
-# espacamento das bordas, ferramenta exclusiva, limite de pacotes por ciclo, ciclo smooth (s),
-# margem de adjacencia (em blocos) e marcador central opcional (desligado por padrao para FPS).
-view-radius = 48
+# Visualizacao por proximidade: raio (em blocos) para area livre (view-radius = 16) e margem de
+# adjacencia (adjacent-margin = 4) ao segurar a Pa de Terreno (ou /claim ver), espacamento das
+# bordas, ferramenta exclusiva, limite de pacotes por ciclo, ciclo smooth (s) e marcador central opcional.
+view-radius = 16
 outline-step = 4
 exclusive-tool = true
 max-particles = 100

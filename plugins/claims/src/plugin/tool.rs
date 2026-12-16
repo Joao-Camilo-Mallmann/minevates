@@ -42,6 +42,13 @@ pub(super) fn holding_exclusive_shovel(p: &Player) -> bool {
     p.get_inventory_item(p.get_selected_slot()).as_ref().is_some_and(is_exclusive_shovel)
 }
 
+/// MINEVATES PATCH: true when the player's main hand holds a normal (non-exclusive) golden shovel.
+pub(super) fn holding_plain_golden_shovel(p: &Player) -> bool {
+    p.get_inventory_item(p.get_selected_slot())
+        .as_ref()
+        .is_some_and(|s| s.get_count() > 0 && land::short(&s.get_registry_key()).eq_ignore_ascii_case("golden_shovel") && !is_exclusive_shovel(s))
+}
+
 /// MINEVATES PATCH: block vanilla off-hand shovel actions as well.
 pub(super) fn offhand_exclusive_shovel(p: &Player) -> bool {
     p.get_inventory().get_item_in_hand(Hand::Left).as_ref().is_some_and(is_exclusive_shovel)
@@ -53,6 +60,19 @@ pub(super) fn is_holding_claim_tool(cfg: &Config, p: &Player) -> bool {
 
 pub(super) fn has_exclusive_shovel(p: &Player) -> bool {
     (0u8..36).any(|s| p.get_inventory_item(s).as_ref().is_some_and(is_exclusive_shovel)) || offhand_exclusive_shovel(p)
+}
+
+/// MINEVATES PATCH: remove any exclusive claim shovel from inventory/offhand (used on death).
+pub(super) fn strip_exclusive_shovel(p: &Player) {
+    for slot in 0u8..36 {
+        if p.get_inventory_item(slot).as_ref().is_some_and(is_exclusive_shovel) {
+            p.set_inventory_item(slot, None);
+        }
+    }
+    let inv = p.get_inventory();
+    if inv.get_off_hand().as_ref().is_some_and(is_exclusive_shovel) {
+        inv.set_off_hand(None);
+    }
 }
 
 /// A right click with the claim tool.

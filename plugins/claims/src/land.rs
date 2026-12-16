@@ -51,7 +51,7 @@ pub struct Config {
     /// Most animals of any kind within `breed-radius` blocks (0 = no limit).
     pub breed_max_total: u32,
     pub breed_radius: f64,
-    /// MINEVATES PATCH: radius in blocks for nearby claim radar when holding a claim tool.
+    /// MINEVATES PATCH: proximity radius in blocks for nearby claim visualization in wilderness (when holding a claim tool or `/claim ver`).
     #[serde(default = "default_view_radius")]
     pub view_radius: i32,
     /// MINEVATES PATCH: spacing in blocks along claim edges (corners always shown).
@@ -75,7 +75,7 @@ pub struct Config {
 }
 
 fn default_view_radius() -> i32 {
-    48
+    16
 }
 
 fn default_outline_step() -> i32 {
@@ -143,8 +143,8 @@ impl Config {
         self.min_area = self.min_area.clamp(1, 10_000);
         self.claim_radius = self.claim_radius.clamp(1, 100);
         self.breed_radius = self.breed_radius.clamp(4.0, 64.0);
-        // MINEVATES PATCH: clamp visual radar, outline spacing, particle budget, refresh interval and adjacency margin.
-        self.view_radius = self.view_radius.clamp(16, 96);
+        // MINEVATES PATCH: clamp proximity radius, outline spacing, particle budget, refresh interval and adjacency margin.
+        self.view_radius = self.view_radius.clamp(8, 48);
         self.outline_step = self.outline_step.clamp(1, 10);
         self.max_particles = self.max_particles.clamp(20, 200);
         self.refresh_seconds = self.refresh_seconds.clamp(1, 4);
@@ -209,6 +209,19 @@ impl Claim {
         }
         let own = self.trust.get(lower_name).copied().unwrap_or(0);
         own.max(self.trust.get(PUBLIC).copied().unwrap_or(0))
+    }
+
+    /// MINEVATES PATCH: direct trust level for this player (excluding `public` and `#clan`).
+    pub fn direct_level_of(&self, player_key: &str, lower_name: &str) -> u8 {
+        if self.owner == player_key {
+            return OWNER;
+        }
+        self.trust.get(lower_name).copied().unwrap_or(0)
+    }
+
+    /// MINEVATES PATCH: trust level granted to `public`.
+    pub fn public_level(&self) -> u8 {
+        self.trust.get(PUBLIC).copied().unwrap_or(0)
     }
 
     /// Blocks between this claim and a point, 0 inside.
@@ -457,11 +470,13 @@ impl Book {
         }
         let mut min_neighbor_r = r_max;
         let mut blocking_owner: Option<String> = None;
+        let mut blocking_id: Option<u64> = None;
         for c in self.claims.iter().filter(|c| c.dim == dim) {
             let cap = (c.distance(x, z) - 1).max(0);
             if cap < min_neighbor_r {
                 min_neighbor_r = cap;
                 blocking_owner = Some(c.owner_name.clone());
+                blocking_id = Some(c.id);
             }
         }
         let r = r_max.min(r_blocks).min(min_neighbor_r);
@@ -480,7 +495,13 @@ impl Book {
                 Problem::TooSmall(cfg.min_area)
             });
         }
-        Ok(MaxSquare { radius: r, side, area, limited_by_neighbor })
+        Ok(MaxSquare {
+            radius: r,
+            side,
+            area,
+            limited_by_neighbor,
+            blocking_claim: limited_by_neighbor.then_some(blocking_id).flatten(),
+        })
     }
 
     /// MINEVATES PATCH: indices of claims in `dim` within `radius` blocks of `(x, z)`, using chunk spatial index.
@@ -521,29 +542,58 @@ impl Book {
             .collect()
     }
 
-    /// MINEVATES PATCH: indices of current claim + directly adjacent claims (or closest claims in wilderness).
+    /// MINEVATES PATCH: indices of current claim + directly adjacent claims (via perimeter chunk strips),
+    /// or closest claims in wilderness within `view_radius`.
     pub fn visible_claim_indices(&self, dim: &str, x: i32, z: i32, view_radius: i32, adjacent_margin: i32, max_adjacent: usize) -> Vec<usize> {
-        let near = self.nearby_indices(dim, x, z, view_radius);
         if let Some(cur_idx) = self.at_index(dim, x, z) {
             let Some(cur) = self.claims.get(cur_idx) else {
                 return Vec::new();
             };
             let mut out = Vec::with_capacity(1 + max_adjacent);
             out.push(cur_idx);
-            for idx in near {
-                if idx != cur_idx
-                    && let Some(cl) = self.claims.get(idx)
-                    && cur.rect_distance(cl) <= adjacent_margin
-                {
-                    out.push(idx);
-                    if out.len() >= 1 + max_adjacent {
-                        break;
+            let Some(chunks) = self.index.get(dim) else {
+                return out;
+            };
+            let m = adjacent_margin.max(0);
+            let min_cx = cur.x1.saturating_sub(m) >> 4;
+            let max_cx = cur.x2.saturating_add(m) >> 4;
+            let cur_min_cx = cur.x1 >> 4;
+            let cur_max_cx = cur.x2 >> 4;
+            let min_cz = cur.z1.saturating_sub(m) >> 4;
+            let max_cz = cur.z2.saturating_add(m) >> 4;
+            let cur_min_cz = cur.z1 >> 4;
+            let cur_max_cz = cur.z2 >> 4;
+
+            let mut candidates: Vec<usize> = Vec::new();
+            let mut push_strip = |cx_from: i32, cx_to: i32, cz_from: i32, cz_to: i32| {
+                for cx in cx_from..=cx_to {
+                    for cz in cz_from..=cz_to {
+                        if let Some(bucket) = chunks.get(&(cx, cz)) {
+                            candidates.extend_from_slice(bucket);
+                        }
                     }
                 }
-            }
+            };
+            push_strip(min_cx, cur_min_cx, min_cz, max_cz);
+            push_strip(cur_max_cx, max_cx, min_cz, max_cz);
+            push_strip(min_cx, max_cx, min_cz, cur_min_cz);
+            push_strip(min_cx, max_cx, cur_max_cz, max_cz);
+
+            candidates.sort_unstable();
+            candidates.dedup();
+            let mut adj: Vec<(i32, u64, usize)> = candidates
+                .into_iter()
+                .filter(|&idx| idx != cur_idx)
+                .filter_map(|idx| {
+                    let cl = self.claims.get(idx)?;
+                    (cur.rect_distance(cl) <= m).then(|| (cl.distance(x, z), cl.id, idx))
+                })
+                .collect();
+            adj.sort_unstable();
+            out.extend(adj.into_iter().take(max_adjacent).map(|(_, _, idx)| idx));
             out
         } else {
-            near.into_iter().take(max_adjacent).collect()
+            self.nearby_indices(dim, x, z, view_radius).into_iter().take(max_adjacent).collect()
         }
     }
 
@@ -577,6 +627,7 @@ pub struct MaxSquare {
     pub side: i32,
     pub area: i64,
     pub limited_by_neighbor: bool,
+    pub blocking_claim: Option<u64>,
 }
 
 /// Claim blocks a player has left.
@@ -751,9 +802,7 @@ pub fn outline_rect(x1: i32, z1: i32, x2: i32, z2: i32, step: i32, center: Optio
 /// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
 pub fn adaptive_step(base_step: i32, visible_claims: usize) -> i32 {
     let base = base_step.clamp(1, 10);
-    if visible_claims >= 8 {
-        (base * 2).clamp(1, 10)
-    } else if visible_claims >= 5 {
+    if visible_claims >= 5 {
         (base + 2).clamp(1, 10)
     } else {
         base
@@ -927,14 +976,14 @@ mod tests {
 
         // Max square in open wilderness: limited by free blocks (625 -> 25x25 -> r=12)
         let open = b.max_square_radius(&cfg, "cat", OW, -200, -200, 625).unwrap();
-        assert_eq!(open, MaxSquare { radius: 12, side: 25, area: 625, limited_by_neighbor: false });
+        assert_eq!(open, MaxSquare { radius: 12, side: 25, area: 625, limited_by_neighbor: false, blocking_claim: None });
 
         // Max square near neighbor: Amy is at x=0..19, z=0..19; standing at (25, 10) gives d=6 -> max r=5 (11x11)
         // Bob is at x=30..49 -> distance from (25, 10) to Bob is 5 -> cap = 4 (9x9, area 81 < 100)!
         assert_eq!(b.max_square_radius(&cfg, "cat", OW, 25, 10, 5000), Err(Problem::Overlaps("Bob".into())));
         // Standing at (-8, 10): distance to Amy (x1=0) is 8 -> max r=7 (15x15, area 225)
         let near = b.max_square_radius(&cfg, "cat", OW, -8, 10, 5000).unwrap();
-        assert_eq!(near, MaxSquare { radius: 7, side: 15, area: 225, limited_by_neighbor: true });
+        assert_eq!(near, MaxSquare { radius: 7, side: 15, area: 225, limited_by_neighbor: true, blocking_claim: Some(1) });
 
         // Standing inside an existing claim
         assert_eq!(b.max_square_radius(&cfg, "cat", OW, 5, 5, 5000), Err(Problem::Overlaps("Amy".into())));
@@ -977,18 +1026,23 @@ mod tests {
 
     #[test]
     fn visual_config_and_budget_helpers() {
-        let partial: Config = toml::from_str("view-radius = 64\n").unwrap();
-        assert_eq!(partial.view_radius, 64);
+        let default_cfg = Config::default();
+        assert_eq!(default_cfg.view_radius, 16);
+
+        let partial: Config = toml::from_str("view-radius = 32\n").unwrap();
+        assert_eq!(partial.view_radius, 32);
         assert_eq!(partial.max_particles, 100);
         assert_eq!(partial.refresh_seconds, 1);
         assert_eq!(partial.adjacent_margin, 4);
         assert!(!partial.center_markers);
 
-        let clamped = Config { max_particles: 5, refresh_seconds: 99, adjacent_margin: 99, ..Config::default() }.cleaned();
+        let clamped = Config { view_radius: 4, max_particles: 5, refresh_seconds: 99, adjacent_margin: 99, ..Config::default() }.cleaned();
+        assert_eq!(clamped.view_radius, 8);
         assert_eq!(clamped.max_particles, 20);
         assert_eq!(clamped.refresh_seconds, 4);
         assert_eq!(clamped.adjacent_margin, 48);
-        let clamped_high = Config { max_particles: 999, refresh_seconds: 0, adjacent_margin: 0, ..Config::default() }.cleaned();
+        let clamped_high = Config { view_radius: 96, max_particles: 999, refresh_seconds: 0, adjacent_margin: 0, ..Config::default() }.cleaned();
+        assert_eq!(clamped_high.view_radius, 48);
         assert_eq!(clamped_high.max_particles, 200);
         assert_eq!(clamped_high.refresh_seconds, 1);
         assert_eq!(clamped_high.adjacent_margin, 1);
@@ -996,9 +1050,8 @@ mod tests {
         assert_eq!(adaptive_step(4, 1), 4);
         assert_eq!(adaptive_step(4, 4), 4);
         assert_eq!(adaptive_step(4, 5), 6);
-        assert_eq!(adaptive_step(4, 8), 8);
-        assert_eq!(adaptive_step(4, 12), 8);
-        assert_eq!(adaptive_step(7, 12), 10);
+        assert_eq!(adaptive_step(4, 6), 6);
+        assert_eq!(adaptive_step(9, 6), 10);
 
         // 100 packets across 12 claims: floor is 4 (1 packet/corner), none are starved, last gets remaining
         assert_eq!(claim_budget_share(0, 12), 0);
@@ -1025,7 +1078,7 @@ mod tests {
         b.create(&cfg, "bob", "Bob", OW, (20, 0), (39, 19), 5000, 1).unwrap();
         // Touching neighbor on negative side (id 3): -15..-1, 0..19 (rect_distance == 1)
         b.create(&cfg, "cat", "Cat", OW, (-15, 0), (-1, 19), 5000, 1).unwrap();
-        // Far claim within view_radius 48 but outside adjacent_margin 16 (id 4): 40..59, 0..19 (rect_distance == 21)
+        // Far claim outside adjacent_margin 4 and view_radius 16 (id 4): 40..59, 0..19 (rect_distance == 21)
         b.create(&cfg, "dan", "Dan", OW, (40, 0), (59, 19), 5000, 1).unwrap();
 
         let c1 = b.claims[0].clone();
@@ -1035,16 +1088,16 @@ mod tests {
         assert_eq!(c1.rect_distance(&c4), 21);
 
         // Standing inside Amy's claim: sees Amy (1) + Bob (2) + Cat (3) within 4 blocks, excludes Dan (4)
-        let vis: Vec<u64> = b.visible_claims(OW, 10, 10, 48, 4, 4).into_iter().map(|c| c.id).collect();
+        let vis: Vec<u64> = b.visible_claims(OW, 10, 10, 16, 4, 4).into_iter().map(|c| c.id).collect();
         assert_eq!(vis, vec![1, 2, 3]);
         // Claim at rect_distance == 5 is excluded when adjacent_margin == 4
         b.create(&cfg, "eva", "Eva", OW, (0, 25), (19, 35), 5000, 1).unwrap();
-        let vis2: Vec<u64> = b.visible_claims(OW, 10, 10, 48, 4, 4).into_iter().map(|c| c.id).collect();
+        let vis2: Vec<u64> = b.visible_claims(OW, 10, 10, 16, 4, 4).into_iter().map(|c| c.id).collect();
         assert_eq!(vis2, vec![1, 2, 3]);
 
-        // Standing in wilderness: caps at max_adjacent=2 closest
-        let wild: Vec<u64> = b.visible_claims(OW, 10, -5, 48, 16, 2).into_iter().map(|c| c.id).collect();
-        assert_eq!(wild.len(), 2);
+        // Standing in wilderness: only claims within 16 blocks (excludes Dan at x=40..59, dist=30)
+        let wild: Vec<u64> = b.visible_claims(OW, 10, -5, 16, 4, 4).into_iter().map(|c| c.id).collect();
+        assert_eq!(wild, vec![1, 2, 3]);
 
         // slice_points partitions all points cleanly by world coordinates (independent of Vec prefix)
         let pts = vec![(0, 0, true), (4, 0, false), (8, 0, false), (12, 0, true), (12, 4, false)];
@@ -1060,7 +1113,22 @@ mod tests {
         // Regression: removing middle claim reindexes cleanly without stale index / panic
         assert!(b.remove(2).is_some());
         assert!(b.at(OW, 25, 10).is_none());
-        let after_rm: Vec<u64> = b.visible_claims(OW, 10, 10, 48, 4, 4).into_iter().map(|c| c.id).collect();
+        let after_rm: Vec<u64> = b.visible_claims(OW, 10, 10, 16, 4, 4).into_iter().map(|c| c.id).collect();
         assert_eq!(after_rm, vec![1, 3]);
+
+        // Large 100x100 claim: standing at center (50, 50) still finds touching neighbor (>16b from player)
+        let mut big = Book::default();
+        let big_id = big.create(&cfg, "amy", "Amy", OW, (0, 0), (99, 99), 20_000, 1).unwrap();
+        let touch_id = big.create(&cfg, "bob", "Bob", OW, (100, 40), (119, 59), 5000, 1).unwrap();
+        let _far_id = big.create(&cfg, "dan", "Dan", OW, (130, 40), (149, 59), 5000, 1).unwrap();
+        let big_vis: Vec<u64> = big.visible_claims(OW, 50, 50, 16, 4, 4).into_iter().map(|c| c.id).collect();
+        assert_eq!(big_vis, vec![big_id, touch_id]);
+
+        // Direct trust vs public trust: stranger has public_level > 0, but direct_level_of == 0
+        big.get_mut(big_id).unwrap().trust.insert(PUBLIC.into(), ACCESS);
+        let big_cl = big.claims.iter().find(|c| c.id == big_id).unwrap();
+        assert_eq!(big_cl.direct_level_of("stranger", "stranger"), 0);
+        assert_eq!(big_cl.public_level(), ACCESS);
+        assert_eq!(big_cl.level_of("stranger", "stranger"), ACCESS);
     }
 }

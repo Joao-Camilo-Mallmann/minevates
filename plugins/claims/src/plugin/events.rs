@@ -1,18 +1,22 @@
 //! Protection event handlers for Claims.
 use mcsv_common as c;
-use pumpkin_plugin_api::common::BlockPos;
+use pumpkin_plugin_api::common::{BlockPos, ClickType};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
     BlockSpreadEvent, CreatureSpawnEvent, EntityBreedEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
-    InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerDropItemEvent,
-    PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent, SignChangeEvent,
+    InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerDeathEvent,
+    PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent,
+    SignChangeEvent,
 };
 use pumpkin_plugin_api::player::Player;
-use pumpkin_plugin_api::{Context, Server};
+use pumpkin_plugin_api::{Context, GameRule, GameRuleValue, Server};
 
 use crate::land;
 
-use super::tool::{held, holding_exclusive_shovel, is_exclusive_shovel, is_holding_claim_tool, offhand_exclusive_shovel, tool_click};
+use super::tool::{
+    has_exclusive_shovel, held, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
+    offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
+};
 use super::visual::{clear_center_marks, reset_center_at, show};
 use super::{NS, PREFIX, describe, key, now_ms, same_clan, tr, try_lock};
 
@@ -419,11 +423,13 @@ impl EventHandler<EntityBreedEvent> for OnBreed {
     }
 }
 
-/// MINEVATES PATCH: prevent dropping the exclusive claim shovel (prevents infinite gold-nugget farm).
+/// MINEVATES PATCH: prevent dropping the exclusive claim shovel (hotbar Q, inventory Q, cursor drop, or 2x2 craft slot).
 struct OnDrop;
 impl EventHandler<PlayerDropItemEvent> for OnDrop {
     fn handle(&self, _server: Server, mut e: Data<PlayerDropItemEvent>) -> Data<PlayerDropItemEvent> {
-        if land::short(&e.item_name).eq_ignore_ascii_case("golden_shovel") && holding_exclusive_shovel(&e.player) {
+        if land::short(&e.item_name).eq_ignore_ascii_case("golden_shovel")
+            && (holding_exclusive_shovel(&e.player) || (!holding_plain_golden_shovel(&e.player) && has_exclusive_shovel(&e.player)))
+        {
             e.cancelled = true;
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
         }
@@ -431,7 +437,7 @@ impl EventHandler<PlayerDropItemEvent> for OnDrop {
     }
 }
 
-/// MINEVATES PATCH: prevent storing/smelting the exclusive claim shovel in chests/furnaces/anvils or dropping from cursor.
+/// MINEVATES PATCH: prevent storing/smelting the exclusive claim shovel in containers, 2x2 craft grid, or dropping from inventory/cursor.
 struct OnInventoryClick;
 impl EventHandler<InventoryClickEvent> for OnInventoryClick {
     fn handle(&self, _server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
@@ -447,12 +453,29 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
         if !touches_exclusive {
             return e;
         }
-        if e.raw_slot == -999 && e.cursor.as_ref().is_some_and(is_exclusive_shovel) {
+        if matches!(e.click_type, ClickType::Drop | ClickType::ControlDrop)
+            || (e.raw_slot == -999 && e.cursor.as_ref().is_some_and(is_exclusive_shovel))
+            || (e.window_type.is_none() && (0..=4).contains(&e.raw_slot))
+        {
             e.cancelled = true;
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
         } else if e.window_type.is_some() {
             e.cancelled = true;
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser guardada ou derretida");
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: strip exclusive claim shovel on death (unless keepInventory) so it cannot drop into hoppers or graves.
+struct OnDeath;
+impl EventHandler<PlayerDeathEvent> for OnDeath {
+    fn handle(&self, _server: Server, e: Data<PlayerDeathEvent>) -> Data<PlayerDeathEvent> {
+        if !e.cancelled
+            && !e.keep_inventory
+            && !matches!(e.player.get_world().get_game_rule(GameRule::KeepInventory), GameRuleValue::Bool(true))
+        {
+            strip_exclusive_shovel(&e.player);
         }
         e
     }
@@ -521,6 +544,7 @@ pub(super) fn register(context: &Context) -> Result<(), String> {
     context.register_event_handler(OnUseEntity, EventPriority::Normal, true)?;
     context.register_event_handler(OnBreed, EventPriority::Normal, true)?;
     context.register_event_handler(OnLaunch, EventPriority::Normal, false)?;
+    context.register_event_handler(OnDeath, EventPriority::Normal, true)?;
     context.register_event_handler(OnRespawn, EventPriority::Normal, false)?;
     context.register_event_handler(OnWorldChange, EventPriority::Normal, false)?;
     context.register_event_handler(OnLeave, EventPriority::Normal, false)?;

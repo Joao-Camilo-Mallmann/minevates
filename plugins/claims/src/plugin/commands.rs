@@ -95,7 +95,19 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     return vec![format!("&eAguarde {rem}s para usar /claim max novamente")];
                 }
                 session.last_max_at = now;
-                let near: Vec<Claim> = st.book.nearby(dim, *x, *z, st.cfg.view_radius).into_iter().take(3).cloned().collect();
+                let res = st.book.max_square_radius(&st.cfg, k, dim, *x, *z, left);
+                let mut near: Vec<Claim> = st.book.nearby(dim, *x, *z, st.cfg.view_radius).into_iter().take(3).cloned().collect();
+                if let Ok(ref ms) = res
+                    && let Some(bid) = ms.blocking_claim
+                    && !near.iter().any(|c| c.id == bid)
+                    && let Some(blocker) = st.book.claims.iter().find(|c| c.id == bid).cloned()
+                {
+                    if near.len() >= 3 {
+                        near[2] = blocker;
+                    } else {
+                        near.push(blocker);
+                    }
+                }
                 let mut budget = st.cfg.max_particles;
                 let total = near.len();
                 for (idx, cl) in near.iter().enumerate() {
@@ -104,7 +116,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     show_with_budget(st, p, cl, &mut local);
                     budget -= share - local;
                 }
-                return match st.book.max_square_radius(&st.cfg, k, dim, *x, *z, left) {
+                return match res {
                     Ok(ms) => {
                         let motivo = if ms.limited_by_neighbor {
                             tr(th, "จำกัดโดยที่ดินข้างเคียง", "limitado por terreno vizinho")

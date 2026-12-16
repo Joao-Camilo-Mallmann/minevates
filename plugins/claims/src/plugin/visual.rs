@@ -13,6 +13,9 @@ use crate::land::{self, Claim, Problem};
 use super::tool::is_holding_claim_tool;
 use super::{Session, State, clan_tag, free, key, same_clan, save, short_problem, tr, try_lock};
 
+/// MINEVATES PATCH: vanilla client particle horizon (`long_distance = false`) for active borders and previews.
+const PARTICLE_RENDER_DIST: i32 = 32;
+
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Relation {
     Mine,
@@ -21,15 +24,15 @@ pub(super) enum Relation {
     Other,
 }
 
-/// MINEVATES PATCH: how a claim relates to a player (owner, same clan, trusted, or someone else).
+/// MINEVATES PATCH: real claim relation to a player (ignores admin bypass so `ignoreclaims` shows actual owner).
 pub(super) fn relation(st: &mut State, k: &str, lower_name: &str, cl: &Claim) -> Relation {
-    if cl.owner == k || st.ignoring.contains(k) {
+    if cl.owner == k {
         return Relation::Mine;
     }
     if same_clan(st, k, &cl.owner) {
         return Relation::Clan;
     }
-    if cl.level_of(k, lower_name) > 0 {
+    if cl.direct_level_of(k, lower_name) > 0 {
         return Relation::Trusted;
     }
     Relation::Other
@@ -42,19 +45,20 @@ fn inspect_claim_fields(
     owner: &str,
     direct_level: u8,
     clan_level: u8,
+    public_level: u8,
 ) -> (Relation, Option<String>, bool) {
     let owner_tag = clan_tag(st, owner);
-    if owner == k || st.ignoring.contains(k) {
+    if owner == k {
         return (Relation::Mine, owner_tag, true);
     }
     let same = owner_tag.is_some() && owner_tag == clan_tag(st, k);
     if same {
-        return (Relation::Clan, owner_tag, direct_level > 0 || clan_level > 0);
+        return (Relation::Clan, owner_tag, direct_level > 0 || clan_level > 0 || public_level > 0);
     }
     if direct_level > 0 {
         return (Relation::Trusted, owner_tag, true);
     }
-    (Relation::Other, owner_tag, false)
+    (Relation::Other, owner_tag, public_level > 0)
 }
 
 /// MINEVATES PATCH: option-free, colorblind-safe particles `(corner, edge)` with unique shapes per relation.
@@ -76,12 +80,14 @@ fn format_claim_bar(
     has_access: bool,
     dims: Option<(i32, i32)>,
     balance: Option<i64>,
+    ignoring: bool,
 ) -> String {
     let tag_suffix = owner_tag
         .filter(|t| !t.is_empty())
         .map_or_else(String::new, |t| format!(" &7[{t}&7]"));
     let dim_suffix = dims.map_or_else(String::new, |(w, d)| format!(" &7({w}x{d})"));
     let access_suffix = if has_access { " &7(acesso)" } else { "" };
+    let admin_suffix = if ignoring && rel != Relation::Mine { " &c[Admin]" } else { "" };
     match rel {
         Relation::Mine => {
             let bal = balance.map_or_else(String::new, |left| format!(" &7| Saldo: &f{left}"));
@@ -92,13 +98,13 @@ fn format_claim_bar(
                 Some(t) => format!("&e[Cla {t}&e] &f"),
                 None => "&e[Cla] &f".to_owned(),
             };
-            format!("{prefix}{} {owner_name}{access_suffix}{dim_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
+            format!("{prefix}{} {owner_name}{access_suffix}{dim_suffix}{admin_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
         }
         Relation::Trusted => {
-            format!("&e[Amigo] &f{} {owner_name}{tag_suffix}{dim_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
+            format!("&e[Amigo] &f{} {owner_name}{tag_suffix}{dim_suffix}{admin_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
         }
         Relation::Other => {
-            format!("&6[Outro] &f{} {owner_name}{tag_suffix}{dim_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
+            format!("&6[Outro] &f{} {owner_name}{tag_suffix}{access_suffix}{dim_suffix}{admin_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
         }
     }
 }
@@ -220,7 +226,7 @@ pub(super) fn show_with_budget(st: &mut State, p: &Player, cl: &Claim, budget: &
     let recently_shown = st.sessions.get(&k).and_then(|s| s.pinned.get(&cl.id)).is_some_and(|&u| u > now + 18);
     let pos = p.get_position();
     let (px, py, pz) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
-    let particle_dist = st.cfg.view_radius.min(32);
+    let particle_dist = PARTICLE_RENDER_DIST;
     let step = st.cfg.outline_step;
     if !recently_shown && *budget > 0 {
         let pts = land::outline_rect(cl.x1, cl.z1, cl.x2, cl.z2, step, Some((px, pz)), particle_dist, *budget);
@@ -261,7 +267,7 @@ pub(super) fn on_tick(server: Server) {
     let players = server.get_all_players();
     let th = st.cfg.thai();
     let view_radius = st.cfg.view_radius;
-    let particle_dist = view_radius.min(32);
+    let particle_dist = PARTICLE_RENDER_DIST;
     let adjacent_margin = st.cfg.adjacent_margin;
     let step = st.cfg.outline_step;
     let center_markers = st.cfg.center_markers;
@@ -276,6 +282,7 @@ pub(super) fn on_tick(server: Server) {
         let pos = p.get_position();
         let (x, y, z) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
         let holding_tool = is_holding_claim_tool(&st.cfg, p);
+        let ignoring = st.ignoring.contains(&k);
         let radar_on = st.sessions.get(&k).is_some_and(|s| s.radar_on);
         let show_radar = holding_tool || radar_on;
 
@@ -361,17 +368,18 @@ pub(super) fn on_tick(server: Server) {
                     Some(err) => format!("&6{}", short_problem(th, err)),
                 };
                 hud_text = Some(format!("&ePrevia: &f{}x{} &7({} {}) | {status} &7| /claim cancelar", pv.width, pv.depth, pv.area, tr(th, "บล็อก", "blocos")));
-            } else if let Some((owner, owner_name, w, d, direct_lvl, clan_lvl)) = current_idx.and_then(|i| st.book.claims.get(i)).map(|cl| {
+            } else if let Some((owner, owner_name, w, d, direct_lvl, clan_lvl, public_lvl)) = current_idx.and_then(|i| st.book.claims.get(i)).map(|cl| {
                 (
                     cl.owner.clone(),
                     cl.owner_name.clone(),
                     cl.x2 - cl.x1 + 1,
                     cl.z2 - cl.z1 + 1,
-                    cl.level_of(&k, &lower_name),
+                    cl.direct_level_of(&k, &lower_name),
                     cl.trust.get(land::CLAN).copied().unwrap_or(0),
+                    cl.public_level(),
                 )
             }) {
-                let (rel, owner_tag, has_access) = inspect_claim_fields(st, &k, &owner, direct_lvl, clan_lvl);
+                let (rel, owner_tag, has_access) = inspect_claim_fields(st, &k, &owner, direct_lvl, clan_lvl, public_lvl);
                 hud_text = Some(format_claim_bar(
                     th,
                     rel,
@@ -380,6 +388,7 @@ pub(super) fn on_tick(server: Server) {
                     has_access,
                     Some((w, d)),
                     (rel == Relation::Mine).then_some(left),
+                    ignoring,
                 ));
             } else {
                 let book_ver = st.book.version;
@@ -387,7 +396,9 @@ pub(super) fn on_tick(server: Server) {
                     .sessions
                     .get(&k)
                     .and_then(|s| s.last_max_sq.as_ref())
-                    .filter(|(d, cx, cz, f, v, _)| d == &dim && *cx == x && *cz == z && *f == left && *v == book_ver)
+                    .filter(|(d, cx, cz, f, v, _)| {
+                        d == &dim && *f == left && *v == book_ver && ((!full_second) || (*cx == x && *cz == z))
+                    })
                     .map(|(_, _, _, _, _, res)| res.clone());
                 let res = cached.unwrap_or_else(|| {
                     let r = st.book.max_square_radius(&st.cfg, &k, &dim, x, z, left);
@@ -414,16 +425,17 @@ pub(super) fn on_tick(server: Server) {
                 }
             };
             if changed {
-                if let Some((owner, owner_name, direct_lvl, clan_lvl)) = current_idx.and_then(|i| st.book.claims.get(i)).map(|cl| {
+                if let Some((owner, owner_name, direct_lvl, clan_lvl, public_lvl)) = current_idx.and_then(|i| st.book.claims.get(i)).map(|cl| {
                     (
                         cl.owner.clone(),
                         cl.owner_name.clone(),
-                        cl.level_of(&k, &lower_name),
+                        cl.direct_level_of(&k, &lower_name),
                         cl.trust.get(land::CLAN).copied().unwrap_or(0),
+                        cl.public_level(),
                     )
                 }) {
-                    let (rel, owner_tag, has_access) = inspect_claim_fields(st, &k, &owner, direct_lvl, clan_lvl);
-                    let bar = format_claim_bar(th, rel, &owner_name, owner_tag.as_deref(), has_access, None, None);
+                    let (rel, owner_tag, has_access) = inspect_claim_fields(st, &k, &owner, direct_lvl, clan_lvl, public_lvl);
+                    let bar = format_claim_bar(th, rel, &owner_name, owner_tag.as_deref(), has_access, None, None, ignoring);
                     c::action_bar(p, &bar);
                 } else if changed_from.is_some() {
                     c::action_bar(p, tr(th, "&7ออกจากที่ดินแล้ว", "&7Saiu do terreno (area livre)"));
@@ -434,7 +446,7 @@ pub(super) fn on_tick(server: Server) {
         let eff_step = land::adaptive_step(step, to_draw.len());
         let total_draw = to_draw.len();
         for (pos_idx, &claim_idx) in to_draw.iter().enumerate() {
-            let Some((cl_id, cl_owner, cl_x1, cl_z1, cl_x2, cl_z2, direct_lvl, clan_lvl)) = st.book.claims.get(claim_idx).map(|cl| {
+            let Some((cl_id, cl_owner, cl_x1, cl_z1, cl_x2, cl_z2, direct_lvl, clan_lvl, public_lvl)) = st.book.claims.get(claim_idx).map(|cl| {
                 (
                     cl.id,
                     cl.owner.clone(),
@@ -442,13 +454,14 @@ pub(super) fn on_tick(server: Server) {
                     cl.z1,
                     cl.x2,
                     cl.z2,
-                    cl.level_of(&k, &lower_name),
+                    cl.direct_level_of(&k, &lower_name),
                     cl.trust.get(land::CLAN).copied().unwrap_or(0),
+                    cl.public_level(),
                 )
             }) else {
                 continue;
             };
-            let (rel, _, _) = inspect_claim_fields(st, &k, &cl_owner, direct_lvl, clan_lvl);
+            let (rel, _, _) = inspect_claim_fields(st, &k, &cl_owner, direct_lvl, clan_lvl, public_lvl);
             if budget > 0 {
                 let share = land::claim_budget_share(budget, total_draw - pos_idx);
                 if share > 0 {

@@ -156,22 +156,27 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   em 11/12/2026 com `relampago-ligado = false` (só testes).
 - `claims`: visualização aprimorada de terrenos e ferramenta exclusiva. A pá de
   ouro de terreno (`/claim pa`, mão principal vazia, indestrutível, cooldown de
-  5 min, bloqueada para quebra, dano, drop e armazenamento/derretimento em
-  baús/fornalhas; controlada por `exclusive-tool = true`) liga o radar ao redor
-  (`view-radius = 48`), também ativável via `/claim ver`. Mostra apenas o
-  terreno atual e vizinhos adjacentes (`adjacent-margin = 4`, índice espacial
-  por chunks) com parede *outlined* de 3 blocos na altura do jogador
-  (`Y-1..=Y+1`, 1 pacote por ponto com `count = 3` nos cantos e `count = 2` nas
-  bordas, recorte em `min(view-radius, 32)`; marcador central opcional em
-  concreto colorido via `center-markers = false`) e emissão fatiada por
-  coordenada do mundo a cada 0,5 s (`refresh-seconds = 1`, `max-particles = 100`,
-  `outline-step = 4` com espaçamento adaptativo). Acessível a daltônicos: formas
-  e cores únicas por relação (`EndRod`/`Glow` para seu; `Heart`/`SoulFireFlame`
-  para mesmo clã; `EnchantedHit`/`WaxOn` para amigo; `AngryVillager`/`Flame` para
-  outro jogador; `Snowflake`/`Smoke` para prévia), além de rótulo, dono e tag do
-  clã na barra de ação. O graveto continua inspecionando no clique. Mostra prévia
-  ao vivo em partículas ao demarcar ou redimensionar, `/claim cancelar`, `/claim max`
-  (cooldown de 5 s) e autocomplete nativo (Tab).
+  5 min, bloqueada para quebra, dano, drop — inclusive via Q no inventário e
+  grade 2×2 —, removida na morte sem `keepInventory`, e bloqueada para
+  armazenamento/derretimento em baús/fornalhas; controlada por
+  `exclusive-tool = true`) ativa a visualização por proximidade
+  (`adjacent-margin = 4` buscado pelas faixas de chunks da borda do terreno
+  atual e `view-radius = 16` em área livre), também ativável via `/claim ver`.
+  Mostra apenas o terreno atual e vizinhos adjacentes com parede *outlined* de 3
+  blocos na altura do jogador (`Y-1..=Y+1`, 1 pacote por ponto com `count = 3`
+  nos cantos e `count = 2` nas bordas, recorte de partículas em 32 blocos;
+  marcador central opcional em concreto colorido via `center-markers = false`)
+  e emissão fatiada por coordenada do mundo a cada 0,5 s (`refresh-seconds = 1`,
+  `max-particles = 100`, `outline-step = 4` com espaçamento adaptativo).
+  Acessível a daltônicos: formas e cores únicas por relação (`EndRod`/`Glow`
+  para seu; `Heart`/`SoulFireFlame` para mesmo clã; `EnchantedHit`/`WaxOn` para
+  amigo; `AngryVillager`/`Flame` para outro jogador; `EndRod`/`Snowflake` para
+  prévia válida e `AngryVillager`/`Smoke` para inválida), além de rótulo, dono e
+  tag do clã na barra de ação (`/trust public` aparece como `[Outro] ... (acesso)`
+  e `ignoreclaims` mostra `[Admin]` sem ocultar o dono real). O graveto continua
+  inspecionando no clique. Mostra prévia ao vivo em partículas ao demarcar ou
+  redimensionar, `/claim cancelar`, `/claim max` (cooldown de 5 s, destacando
+  também o vizinho que limita) e autocomplete nativo (Tab).
 
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
 não tem cor de tag.
@@ -183,7 +188,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `0bc2dd448c5af6bdaabc928fb8e32a59c2d269d24b8a11e614c54e73b8947837`
+  sha256 `fe26f3898103c955fa710d102a5401a61bc1ed30b4906f032aeba91069fbc74d`
 - `clans-0.10.1-minevates.wasm`
   sha256 `2924f48818e359c5f86c492d2fe738caebe775915ba8e57a2a5d924731d0eebd`
 - `eventos-minevates.wasm`
