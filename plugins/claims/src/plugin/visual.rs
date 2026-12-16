@@ -1,4 +1,4 @@
-//! Particle borders, center gold block markers, live preview and action-bar HUD.
+//! 3-block-tall outlined particle borders, optional center markers, live preview and action-bar HUD.
 use std::collections::HashMap;
 
 use mcsv_common as c;
@@ -11,52 +11,125 @@ use pumpkin_plugin_api::Server;
 use crate::land::{self, Claim, Problem};
 
 use super::tool::is_holding_claim_tool;
-use super::{Session, State, free, key, same_clan, save, short_problem, tr, try_lock};
+use super::{Session, State, clan_tag, free, key, same_clan, save, short_problem, tr, try_lock};
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Relation {
     Mine,
+    Clan,
     Trusted,
     Other,
 }
 
-/// MINEVATES PATCH: how a claim relates to a player (owner, trusted/clan, or someone else).
+/// MINEVATES PATCH: how a claim relates to a player (owner, same clan, trusted, or someone else).
 pub(super) fn relation(st: &mut State, k: &str, lower_name: &str, cl: &Claim) -> Relation {
     if cl.owner == k || st.ignoring.contains(k) {
         return Relation::Mine;
     }
-    if cl.level_of(k, lower_name) > 0 || (cl.trust.get(land::CLAN).copied().unwrap_or(0) > 0 && same_clan(st, k, &cl.owner)) {
+    if same_clan(st, k, &cl.owner) {
+        return Relation::Clan;
+    }
+    if cl.level_of(k, lower_name) > 0 {
         return Relation::Trusted;
     }
     Relation::Other
 }
 
-/// MINEVATES PATCH: option-free particles `(corner, edge)` for claim visualization.
+/// MINEVATES PATCH: single-pass relation, owner clan tag, and access check without duplicate IPC calls.
+fn inspect_claim_fields(
+    st: &mut State,
+    k: &str,
+    owner: &str,
+    direct_level: u8,
+    clan_level: u8,
+) -> (Relation, Option<String>, bool) {
+    let owner_tag = clan_tag(st, owner);
+    if owner == k || st.ignoring.contains(k) {
+        return (Relation::Mine, owner_tag, true);
+    }
+    let same = owner_tag.is_some() && owner_tag == clan_tag(st, k);
+    if same {
+        return (Relation::Clan, owner_tag, direct_level > 0 || clan_level > 0);
+    }
+    if direct_level > 0 {
+        return (Relation::Trusted, owner_tag, true);
+    }
+    (Relation::Other, owner_tag, false)
+}
+
+/// MINEVATES PATCH: option-free, colorblind-safe particles `(corner, edge)` with unique shapes per relation.
 pub(super) fn particles_for_rel(rel: Relation) -> (Particle, Particle) {
     match rel {
-        Relation::Mine => (Particle::EndRod, Particle::HappyVillager),
-        Relation::Trusted => (Particle::Glow, Particle::SoulFireFlame),
+        Relation::Mine => (Particle::EndRod, Particle::Glow),
+        Relation::Clan => (Particle::Heart, Particle::SoulFireFlame),
+        Relation::Trusted => (Particle::EnchantedHit, Particle::WaxOn),
         Relation::Other => (Particle::AngryVillager, Particle::Flame),
     }
 }
 
-/// MINEVATES PATCH: 10-second cache of `get_top_block_y` per `(dim, x, z)` to reduce chunk/world lookups.
+/// MINEVATES PATCH: format action bar with explicit role label, owner name, clan tag, and colorblind-safe palette.
+fn format_claim_bar(
+    th: bool,
+    rel: Relation,
+    owner_name: &str,
+    owner_tag: Option<&str>,
+    has_access: bool,
+    dims: Option<(i32, i32)>,
+    balance: Option<i64>,
+) -> String {
+    let tag_suffix = owner_tag
+        .filter(|t| !t.is_empty())
+        .map_or_else(String::new, |t| format!(" &7[{t}&7]"));
+    let dim_suffix = dims.map_or_else(String::new, |(w, d)| format!(" &7({w}x{d})"));
+    let access_suffix = if has_access { " &7(acesso)" } else { "" };
+    match rel {
+        Relation::Mine => {
+            let bal = balance.map_or_else(String::new, |left| format!(" &7| Saldo: &f{left}"));
+            format!("&b[Seu] &f{}{tag_suffix}{dim_suffix}{bal}", tr(th, "ที่ดินของคุณ", "Seu terreno"))
+        }
+        Relation::Clan => {
+            let prefix = match owner_tag.filter(|t| !t.is_empty()) {
+                Some(t) => format!("&e[Cla {t}&e] &f"),
+                None => "&e[Cla] &f".to_owned(),
+            };
+            format!("{prefix}{} {owner_name}{access_suffix}{dim_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
+        }
+        Relation::Trusted => {
+            format!("&e[Amigo] &f{} {owner_name}{tag_suffix}{dim_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
+        }
+        Relation::Other => {
+            format!("&6[Outro] &f{} {owner_name}{tag_suffix}{dim_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
+        }
+    }
+}
+
+/// MINEVATES PATCH: optional relation-specific center marker block state ID.
+fn center_block_for_rel(st: &State, rel: Relation) -> u16 {
+    match rel {
+        Relation::Mine => st.mark_mine,
+        Relation::Clan | Relation::Trusted => st.mark_clan,
+        Relation::Other => st.mark_other,
+    }
+}
+
+/// MINEVATES PATCH: 10-second cache of `get_top_block_y` per `dim -> (x, z)` (only used when `center_markers = true`).
 fn cached_top_y(st: &mut State, world: &World, dim: &str, x: i32, z: i32, now: u64) -> i32 {
-    if let Some(&(y, until)) = st.top_y_cache.get(&(dim.to_owned(), x, z)) {
+    if let Some(&(y, until)) = st.top_y_cache.get(dim).and_then(|m| m.get(&(x, z))) {
         if until > now {
             return y;
         }
     }
-    if st.top_y_cache.len() >= 8192 {
-        st.top_y_cache.clear();
+    let dim_map = st.top_y_cache.entry(dim.to_owned()).or_default();
+    if dim_map.len() >= 4096 {
+        dim_map.clear();
     }
     let y = world.get_top_block_y(x, z);
-    st.top_y_cache.insert((dim.to_owned(), x, z), (y, now + 10));
+    dim_map.insert((x, z), (y, now + 10));
     y
 }
 
-/// MINEVATES PATCH: only place the fake center `gold_block` on full solid non-container blocks.
-fn safe_for_center_gold(block_name: &str) -> bool {
+/// MINEVATES PATCH: only place the fake center marker block on full solid non-container blocks.
+fn safe_for_center_mark(block_name: &str) -> bool {
     let b = land::short(block_name).to_ascii_lowercase();
     const UNSAFE: &[&str] = &[
         "air", "water", "lava", "chest", "barrel", "shulker", "furnace", "smoker", "hopper", "dropper", "dispenser",
@@ -64,43 +137,6 @@ fn safe_for_center_gold(block_name: &str) -> bool {
         "pane", "bars", "rail", "button", "pressure_plate", "lever", "anvil", "cauldron", "composter", "campfire",
     ];
     !UNSAFE.iter().any(|u| b.contains(u))
-}
-
-/// MINEVATES PATCH: spawn per-player particles along `pts`, counting every packet against `budget`.
-/// When the player is underground (`player_y < by - 12`), particles are spawned at eye/waist height.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn spawn_rect_particles(
-    st: &mut State,
-    p: &Player,
-    world: &World,
-    dim: &str,
-    floor: i32,
-    player_y: i32,
-    now: u64,
-    pts: &[(i32, i32, bool)],
-    corner: Particle,
-    edge: Particle,
-    budget: &mut usize,
-) {
-    for &(bx, bz, is_corner) in pts {
-        let cost = if is_corner { 2 } else { 1 };
-        if *budget < cost {
-            break;
-        }
-        let by = cached_top_y(st, world, dim, bx, bz, now);
-        if by <= floor {
-            continue;
-        }
-        *budget -= cost;
-        let base_y = if player_y < by - 12 { f64::from(player_y) } else { f64::from(by) };
-        let (fx, fz) = (f64::from(bx) + 0.5, f64::from(bz) + 0.5);
-        if is_corner {
-            p.spawn_particles(corner, (fx, base_y + 1.0, fz), 1, (0.05, 0.08, 0.05), 0.0);
-            p.spawn_particles(corner, (fx, base_y + 2.2, fz), 1, (0.05, 0.08, 0.05), 0.0);
-        } else {
-            p.spawn_particles(edge, (fx, base_y + 1.15, fz), 1, (0.05, 0.05, 0.05), 0.0);
-        }
-    }
 }
 
 /// MINEVATES PATCH: update `session.center_marks` to match `desired`, sending only diffs to the client.
@@ -118,7 +154,7 @@ pub(super) fn sync_center_marks(p: &Player, session: &mut Session, desired: Hash
     session.center_marks = desired;
 }
 
-/// MINEVATES PATCH: remove all client-side center gold blocks for a player.
+/// MINEVATES PATCH: remove all client-side center marker blocks for a player.
 pub(super) fn clear_center_marks(p: &Player, session: &mut Session) {
     if session.center_marks.is_empty() {
         return;
@@ -133,6 +169,9 @@ pub(super) fn reset_center_at(p: &Player, pos: (i32, i32, i32)) {
     let Some(mut guard) = try_lock() else { return };
     let Some(st) = guard.as_mut() else { return };
     if let Some(session) = st.sessions.get_mut(&key(p)) {
+        if session.center_marks.is_empty() {
+            return;
+        }
         if session.center_marks.remove(&pos).is_some() {
             session.suppressed_centers.insert(pos, c::now_secs() + 5);
             p.reset_block_change(BlockPos { x: pos.0, y: pos.1, z: pos.2 });
@@ -140,7 +179,32 @@ pub(super) fn reset_center_at(p: &Player, pos: (i32, i32, i32)) {
     }
 }
 
-/// MINEVATES PATCH: light up a claim with a shared particle `budget` and a safe center gold block.
+/// MINEVATES PATCH: spawn per-player 3-block-tall (`Y-1..=Y+1`) outlined particles at player height,
+/// counting 1 packet per point against `budget`.
+pub(super) fn spawn_rect_particles(
+    p: &Player,
+    player_y: i32,
+    pts: &[(i32, i32, bool)],
+    corner: Particle,
+    edge: Particle,
+    budget: &mut usize,
+) {
+    let base_y = f64::from(player_y);
+    for &(bx, bz, is_corner) in pts {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let (fx, fz) = (f64::from(bx) + 0.5, f64::from(bz) + 0.5);
+        if is_corner {
+            p.spawn_particles(corner, (fx, base_y + 0.6, fz), 3, (0.04, 0.75, 0.04), 0.0);
+        } else {
+            p.spawn_particles(edge, (fx, base_y + 0.5, fz), 2, (0.04, 0.85, 0.04), 0.0);
+        }
+    }
+}
+
+/// MINEVATES PATCH: light up a claim with a shared particle `budget` and pin it so `on_tick` keeps it synced.
 pub(super) fn show_with_budget(st: &mut State, p: &Player, cl: &Claim, budget: &mut usize) {
     let world = p.get_world();
     let dim = world.get_dimension();
@@ -156,35 +220,18 @@ pub(super) fn show_with_budget(st: &mut State, p: &Player, cl: &Claim, budget: &
     let recently_shown = st.sessions.get(&k).and_then(|s| s.pinned.get(&cl.id)).is_some_and(|&u| u > now + 18);
     let pos = p.get_position();
     let (px, py, pz) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
-    let max_dist = st.cfg.view_radius;
+    let particle_dist = st.cfg.view_radius.min(32);
     let step = st.cfg.outline_step;
-    let floor = world.get_min_y();
-    let gold = st.gold_block;
     if !recently_shown && *budget > 0 {
-        let pts = land::outline_rect(cl.x1, cl.z1, cl.x2, cl.z2, step, Some((px, pz)), max_dist, *budget);
-        spawn_rect_particles(st, p, &world, &dim, floor, py, now, &pts, corner, edge, budget);
+        let pts = land::outline_rect(cl.x1, cl.z1, cl.x2, cl.z2, step, Some((px, pz)), particle_dist, *budget);
+        spawn_rect_particles(p, py, &pts, corner, edge, budget);
     }
-    let (cx, cz) = ((cl.x1 + cl.x2) / 2, (cl.z1 + cl.z2) / 2);
-    let cy = cached_top_y(st, &world, &dim, cx, cz, now);
-    let center_ok = cy > floor
-        && (cx - px).abs().max((cz - pz).abs()) <= max_dist
-        && safe_for_center_gold(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name);
-    let session = st.sessions.entry(k).or_default();
-    session.pinned.insert(cl.id, until);
-    if center_ok {
-        let cp = (cx, cy, cz);
-        if !session.suppressed_centers.get(&cp).is_some_and(|&u| u > now) {
-            if session.center_marks.get(&cp) != Some(&gold) {
-                p.send_block_change(BlockPos { x: cx, y: cy, z: cz }, gold);
-            }
-            session.center_marks.insert(cp, gold);
-        }
-    }
+    st.sessions.entry(k).or_default().pinned.insert(cl.id, until);
 }
 
-/// Light up the outline of a claim for one player using particles and a center gold block; pinned for 20 seconds.
+/// Light up the outline of a claim for one player using particles; pinned for 20 seconds.
 pub(super) fn show(st: &mut State, p: &Player, cl: &Claim) {
-    let mut budget = 100;
+    let mut budget = st.cfg.max_particles;
     show_with_budget(st, p, cl, &mut budget);
 }
 
@@ -198,60 +245,71 @@ fn send_hud(session: &mut Session, p: &Player, now: u64, text: String) {
     }
 }
 
-/// Once a second: update particle borders (every 2 s) & center gold blocks, earn claim blocks, save.
+/// Every 0.5 s (10 ticks): emit smooth time-sliced 3-block-tall borders for current + adjacent claims,
+/// update action bar HUD, and every full second run block accrual and save.
 pub(super) fn on_tick(server: Server) {
     let Some(mut guard) = try_lock() else { return };
     let Some(st) = guard.as_mut() else { return };
-    st.secs += 1;
+    st.ticks += 1;
+    let full_second = st.ticks % 2 == 0;
+    if full_second {
+        st.secs += 1;
+    }
     let now = c::now_secs();
-    let draw_particles = st.secs % 2 == 0;
+    let total_slices = (st.cfg.refresh_seconds.clamp(1, 4) as usize) * 2;
+    let slice_budget = (st.cfg.max_particles / total_slices).max(1);
     let players = server.get_all_players();
     let th = st.cfg.thai();
     let view_radius = st.cfg.view_radius;
+    let particle_dist = view_radius.min(32);
+    let adjacent_margin = st.cfg.adjacent_margin;
     let step = st.cfg.outline_step;
-    let gold = st.gold_block;
+    let center_markers = st.cfg.center_markers;
 
     for p in &players {
         let k = key(p);
+        let stagger = k.bytes().fold(0usize, |acc, b| acc.wrapping_add(usize::from(b)));
+        let slice = (st.ticks as usize + stagger) % total_slices;
         let lower_name = p.get_name().to_lowercase();
         let world = p.get_world();
         let dim = world.get_dimension();
-        let floor = world.get_min_y();
         let pos = p.get_position();
         let (x, y, z) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
         let holding_tool = is_holding_claim_tool(&st.cfg, p);
+        let radar_on = st.sessions.get(&k).is_some_and(|s| s.radar_on);
+        let show_radar = holding_tool || radar_on;
 
-        // 1. Expire pinned claims & suppressed centers, and drop deleted claims
+        // 1. Expire pinned claims and suppressed centers, and drop deleted claims
         let pinned_ids: Vec<u64> = if let Some(session) = st.sessions.get_mut(&k) {
             session.pinned.retain(|id, until| *until > now && st.book.claims.iter().any(|c| c.id == *id));
-            session.suppressed_centers.retain(|_, until| *until > now);
+            if !session.suppressed_centers.is_empty() {
+                session.suppressed_centers.retain(|_, until| *until > now);
+            }
             session.pinned.keys().copied().collect()
         } else {
             Vec::new()
         };
 
-        let current_claim = st.book.at(&dim, x, z).cloned();
-        let current_id = current_claim.as_ref().map(|c| c.id);
+        let current_idx = st.book.at_index(&dim, x, z);
+        let current_id = current_idx.and_then(|i| st.book.claims.get(i)).map(|c| c.id);
 
-        // 2. Gather claims to visualize (nearby only while holding claim shovel + any pinned)
-        let mut to_draw: Vec<Claim> = Vec::new();
-        if holding_tool {
-            for cl in st.book.nearby(&dim, x, z, view_radius).into_iter().take(12) {
-                to_draw.push(cl.clone());
-            }
+        // 2. Gather indices of current + directly adjacent claims (up to 5 from radar, plus pinned up to 6)
+        let mut to_draw: Vec<usize> = Vec::new();
+        if show_radar {
+            to_draw = st.book.visible_claim_indices(&dim, x, z, view_radius, adjacent_margin, 4);
         }
         for id in pinned_ids {
-            if to_draw.len() >= 12 {
+            if to_draw.len() >= 6 {
                 break;
             }
-            if !to_draw.iter().any(|c| c.id == id) {
-                if let Some(cl) = st.book.claims.iter().find(|c| c.id == id && c.dim == dim) {
-                    to_draw.push(cl.clone());
-                }
+            if let Some(idx) = st.book.claims.iter().position(|c| c.id == id && c.dim == dim)
+                && !to_draw.contains(&idx)
+            {
+                to_draw.push(idx);
             }
         }
 
-        let mut budget: usize = if draw_particles { 100 } else { 0 };
+        let mut budget: usize = slice_budget;
         let mut desired_centers: HashMap<(i32, i32, i32), u16> = HashMap::new();
         let mut hud_text: Option<String> = None;
 
@@ -272,48 +330,82 @@ pub(super) fn on_tick(server: Server) {
             };
 
             if let Some(pv) = preview {
-                if draw_particles && budget > 0 {
+                if budget > 0 {
                     let (corner, edge) = if pv.problem.is_none() {
-                        (Particle::WaxOn, Particle::EndRod)
+                        (Particle::EndRod, Particle::Snowflake)
                     } else {
-                        (Particle::AngryVillager, Particle::SmallFlame)
+                        (Particle::AngryVillager, Particle::Smoke)
                     };
-                    let pts = land::outline_rect(pv.x1, pv.z1, pv.x2, pv.z2, step, Some((x, z)), view_radius, budget);
-                    spawn_rect_particles(st, p, &world, &dim, floor, y, now, &pts, corner, edge, &mut budget);
+                    let mut pv_budget = if to_draw.is_empty() { budget } else { (budget / 2).max(1).min(budget) };
+                    let start_pv = pv_budget;
+                    let all_pts = land::outline_rect(pv.x1, pv.z1, pv.x2, pv.z2, step, Some((x, z)), particle_dist, pv_budget * total_slices);
+                    let pts = land::slice_points(&all_pts, step, slice, total_slices);
+                    spawn_rect_particles(p, y, &pts, corner, edge, &mut pv_budget);
+                    budget -= start_pv - pv_budget;
                 }
-                let (cx, cz) = ((pv.x1 + pv.x2) / 2, (pv.z1 + pv.z2) / 2);
-                let cy = cached_top_y(st, &world, &dim, cx, cz, now);
-                if cy > floor
-                    && (cx - x).abs().max((cz - z).abs()) <= view_radius
-                    && safe_for_center_gold(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name)
-                {
-                    desired_centers.insert((cx, cy, cz), gold);
+                if center_markers {
+                    let floor = world.get_min_y();
+                    let (cx, cz) = ((pv.x1 + pv.x2) / 2, (pv.z1 + pv.z2) / 2);
+                    let cy = cached_top_y(st, &world, &dim, cx, cz, now);
+                    let pv_mark = if pv.problem.is_none() { st.mark_preview } else { st.mark_other };
+                    if pv_mark != 0
+                        && cy > floor
+                        && (cx - x).abs().max((cz - z).abs()) <= view_radius
+                        && safe_for_center_mark(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name)
+                    {
+                        desired_centers.insert((cx, cy, cz), pv_mark);
+                    }
                 }
                 let status = match &pv.problem {
-                    None => format!("&aOK &7| {} &f{}", tr(th, "เหลือ", "Restam"), left - pv.cost),
-                    Some(err) => format!("&c{}", short_problem(th, err)),
+                    None => format!("&bOK &7| {} &f{}", tr(th, "เหลือ", "Restam"), left - pv.cost),
+                    Some(err) => format!("&6{}", short_problem(th, err)),
                 };
                 hud_text = Some(format!("&ePrevia: &f{}x{} &7({} {}) | {status} &7| /claim cancelar", pv.width, pv.depth, pv.area, tr(th, "บล็อก", "blocos")));
-            } else if let Some(cl) = &current_claim {
-                let rel = relation(st, &k, &lower_name, cl);
-                let (w, d) = (cl.x2 - cl.x1 + 1, cl.z2 - cl.z1 + 1);
-                hud_text = Some(match rel {
-                    Relation::Mine => format!("&aSeu terreno &7({w}x{d}) | Saldo: &f{left}"),
-                    Relation::Trusted => format!("&bTerreno de {} &7(acesso) ({w}x{d})", cl.owner_name),
-                    Relation::Other => format!("&cTerreno de {} &7({w}x{d})", cl.owner_name),
-                });
+            } else if let Some((owner, owner_name, w, d, direct_lvl, clan_lvl)) = current_idx.and_then(|i| st.book.claims.get(i)).map(|cl| {
+                (
+                    cl.owner.clone(),
+                    cl.owner_name.clone(),
+                    cl.x2 - cl.x1 + 1,
+                    cl.z2 - cl.z1 + 1,
+                    cl.level_of(&k, &lower_name),
+                    cl.trust.get(land::CLAN).copied().unwrap_or(0),
+                )
+            }) {
+                let (rel, owner_tag, has_access) = inspect_claim_fields(st, &k, &owner, direct_lvl, clan_lvl);
+                hud_text = Some(format_claim_bar(
+                    th,
+                    rel,
+                    &owner_name,
+                    owner_tag.as_deref(),
+                    has_access,
+                    Some((w, d)),
+                    (rel == Relation::Mine).then_some(left),
+                ));
             } else {
-                hud_text = Some(match st.book.max_square_radius(&st.cfg, &k, &dim, x, z, left) {
-                    Ok(ms) => format!("&aArea livre &7| &eMax aqui: &f/claim {} &7({}x{}) | Saldo: &f{left}", ms.radius, ms.side, ms.side),
-                    Err(Problem::Overlaps(who)) => format!("&eArea livre &7| &cVizinho ({who}) impede terreno aqui"),
-                    Err(e) => format!("&eArea livre &7| &c{}", short_problem(th, &e)),
+                let book_ver = st.book.version;
+                let cached = st
+                    .sessions
+                    .get(&k)
+                    .and_then(|s| s.last_max_sq.as_ref())
+                    .filter(|(d, cx, cz, f, v, _)| d == &dim && *cx == x && *cz == z && *f == left && *v == book_ver)
+                    .map(|(_, _, _, _, _, res)| res.clone());
+                let res = cached.unwrap_or_else(|| {
+                    let r = st.book.max_square_radius(&st.cfg, &k, &dim, x, z, left);
+                    st.sessions.entry(k.clone()).or_default().last_max_sq = Some((dim.clone(), x, z, left, book_ver, r.clone()));
+                    r
+                });
+                hud_text = Some(match res {
+                    Ok(ms) => format!("&bArea livre &7| &eMax aqui: &f/claim {} &7({}x{}) | Saldo: &f{left}", ms.radius, ms.side, ms.side),
+                    Err(Problem::Overlaps(who)) => format!("&eArea livre &7| &6Vizinho ({who}) impede terreno aqui"),
+                    Err(e) => format!("&eArea livre &7| &6{}", short_problem(th, &e)),
                 });
             }
         } else {
             let mut changed_from = None;
             let changed = {
                 let session = st.sessions.entry(k.clone()).or_default();
-                if session.last_claim != current_id {
+                let allow_bar = now >= session.last_deny_at + 2;
+                if allow_bar && session.last_claim != current_id {
                     changed_from = session.last_claim;
                     session.last_claim = current_id;
                     true
@@ -322,13 +414,16 @@ pub(super) fn on_tick(server: Server) {
                 }
             };
             if changed {
-                if let Some(cl) = &current_claim {
-                    let rel = relation(st, &k, &lower_name, cl);
-                    let bar = match rel {
-                        Relation::Mine => tr(th, "&aที่ดินของคุณ", "&aSeu terreno").to_owned(),
-                        Relation::Trusted => format!("&b{} {} &7(acesso)", tr(th, "ที่ดินของ", "Terreno de"), cl.owner_name),
-                        Relation::Other => format!("&c{} {}", tr(th, "ที่ดินของ", "Terreno de"), cl.owner_name),
-                    };
+                if let Some((owner, owner_name, direct_lvl, clan_lvl)) = current_idx.and_then(|i| st.book.claims.get(i)).map(|cl| {
+                    (
+                        cl.owner.clone(),
+                        cl.owner_name.clone(),
+                        cl.level_of(&k, &lower_name),
+                        cl.trust.get(land::CLAN).copied().unwrap_or(0),
+                    )
+                }) {
+                    let (rel, owner_tag, has_access) = inspect_claim_fields(st, &k, &owner, direct_lvl, clan_lvl);
+                    let bar = format_claim_bar(th, rel, &owner_name, owner_tag.as_deref(), has_access, None, None);
                     c::action_bar(p, &bar);
                 } else if changed_from.is_some() {
                     c::action_bar(p, tr(th, "&7ออกจากที่ดินแล้ว", "&7Saiu do terreno (area livre)"));
@@ -336,27 +431,64 @@ pub(super) fn on_tick(server: Server) {
             }
         }
 
-        for cl in &to_draw {
-            if draw_particles && budget > 0 {
-                let rel = relation(st, &k, &lower_name, cl);
-                let (corner, edge) = particles_for_rel(rel);
-                let pts = land::outline_rect(cl.x1, cl.z1, cl.x2, cl.z2, step, Some((x, z)), view_radius, budget);
-                spawn_rect_particles(st, p, &world, &dim, floor, y, now, &pts, corner, edge, &mut budget);
+        let eff_step = land::adaptive_step(step, to_draw.len());
+        let total_draw = to_draw.len();
+        for (pos_idx, &claim_idx) in to_draw.iter().enumerate() {
+            let Some((cl_id, cl_owner, cl_x1, cl_z1, cl_x2, cl_z2, direct_lvl, clan_lvl)) = st.book.claims.get(claim_idx).map(|cl| {
+                (
+                    cl.id,
+                    cl.owner.clone(),
+                    cl.x1,
+                    cl.z1,
+                    cl.x2,
+                    cl.z2,
+                    cl.level_of(&k, &lower_name),
+                    cl.trust.get(land::CLAN).copied().unwrap_or(0),
+                )
+            }) else {
+                continue;
+            };
+            let (rel, _, _) = inspect_claim_fields(st, &k, &cl_owner, direct_lvl, clan_lvl);
+            if budget > 0 {
+                let share = land::claim_budget_share(budget, total_draw - pos_idx);
+                if share > 0 {
+                    let (corner, edge) = particles_for_rel(rel);
+                    let claim_step = if Some(cl_id) == current_id { step } else { eff_step };
+                    let all_pts = land::outline_rect(cl_x1, cl_z1, cl_x2, cl_z2, claim_step, Some((x, z)), particle_dist, share * total_slices);
+                    let pts = land::slice_points(&all_pts, claim_step, slice, total_slices);
+                    let mut local = share;
+                    spawn_rect_particles(p, y, &pts, corner, edge, &mut local);
+                    budget -= share - local;
+                }
             }
-            if desired_centers.len() < 12 {
-                let (cx, cz) = ((cl.x1 + cl.x2) / 2, (cl.z1 + cl.z2) / 2);
-                if (cx - x).abs().max((cz - z).abs()) <= view_radius {
-                    let cy = cached_top_y(st, &world, &dim, cx, cz, now);
-                    if cy > floor && safe_for_center_gold(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name) {
-                        desired_centers.insert((cx, cy, cz), gold);
+            if center_markers && desired_centers.len() < 6 {
+                let mark_block = center_block_for_rel(st, rel);
+                if mark_block != 0 {
+                    let floor = world.get_min_y();
+                    let (cx, cz) = ((cl_x1 + cl_x2) / 2, (cl_z1 + cl_z2) / 2);
+                    if (cx - x).abs().max((cz - z).abs()) <= view_radius {
+                        let cy = cached_top_y(st, &world, &dim, cx, cz, now);
+                        if cy > floor {
+                            let cp = (cx, cy, cz);
+                            let already_marked = st.sessions.get(&k).and_then(|s| s.center_marks.get(&cp)) == Some(&mark_block);
+                            if (already_marked && !full_second)
+                                || safe_for_center_mark(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name)
+                            {
+                                desired_centers.insert(cp, mark_block);
+                            }
+                        }
                     }
                 }
             }
         }
 
         let session = st.sessions.entry(k).or_default();
-        desired_centers.retain(|cp, _| !session.suppressed_centers.get(cp).is_some_and(|&u| u > now));
-        sync_center_marks(p, session, desired_centers);
+        if center_markers {
+            desired_centers.retain(|cp, _| !session.suppressed_centers.get(cp).is_some_and(|&u| u > now));
+            sync_center_marks(p, session, desired_centers);
+        } else if !session.center_marks.is_empty() {
+            clear_center_marks(p, session);
+        }
         if holding_tool {
             session.last_claim = current_id;
             if let Some(text) = hud_text {
@@ -364,18 +496,20 @@ pub(super) fn on_tick(server: Server) {
             }
         }
     }
-    if !st.arrows.is_empty() {
-        st.arrows.retain(|_, (_, until)| *until > now);
-    }
-    if st.secs % 60 == 0 {
-        for p in &players {
-            let ledger = st.ledgers.entry(key(p)).or_default();
-            ledger.name = p.get_name();
-            land::accrue(&st.cfg, ledger);
+    if full_second {
+        if !st.arrows.is_empty() {
+            st.arrows.retain(|_, (_, until)| *until > now);
         }
-        st.dirty |= !players.is_empty();
-    }
-    if st.secs % 30 == 0 && st.dirty {
-        save(st);
+        if st.secs % 60 == 0 {
+            for p in &players {
+                let ledger = st.ledgers.entry(key(p)).or_default();
+                ledger.name = p.get_name();
+                land::accrue(&st.cfg, ledger);
+            }
+            st.dirty |= !players.is_empty();
+        }
+        if st.secs % 30 == 0 && st.dirty {
+            save(st);
+        }
     }
 }

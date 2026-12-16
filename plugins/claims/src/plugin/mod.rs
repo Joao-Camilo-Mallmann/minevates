@@ -34,10 +34,12 @@ pub(super) struct Session {
     pub(super) resize: Option<(u64, (i32, i32))>,
     /// MINEVATES PATCH: claim IDs pinned for 20 s after explicit actions (`/claim`, `/claiminfo`, stick).
     pub(super) pinned: HashMap<u64, u64>,
-    /// MINEVATES PATCH: client-side fake `gold_block` at the center of each displayed claim.
+    /// MINEVATES PATCH: optional client-side center marker blocks (only populated when `center-markers = true`).
     pub(super) center_marks: HashMap<(i32, i32, i32), u16>,
     /// MINEVATES PATCH: suppress re-sending a broken/clicked center block for a few seconds.
     pub(super) suppressed_centers: HashMap<(i32, i32, i32), u64>,
+    /// MINEVATES PATCH: manual `/claim ver` toggle to keep nearby claim radar active without holding the shovel.
+    pub(super) radar_on: bool,
     /// MINEVATES PATCH: last claim id the player stood in, for enter/leave action bar notices.
     pub(super) last_claim: Option<u64>,
     pub(super) last_click: Option<((i32, i32, i32), u64)>,
@@ -46,6 +48,8 @@ pub(super) struct Session {
     pub(super) last_max_at: u64,
     pub(super) last_bar: (String, u64),
     pub(super) last_deny_at: u64,
+    /// MINEVATES PATCH: cached `max_square_radius` per `(dim, x, z, free, book_version)` to skip scans when standing still.
+    pub(super) last_max_sq: Option<(String, i32, i32, i64, u64, Result<land::MaxSquare, Problem>)>,
 }
 
 pub(super) struct State {
@@ -59,9 +63,15 @@ pub(super) struct State {
     pub(super) arrows: HashMap<i32, (i32, u64)>,
     pub(super) dirty: bool,
     pub(super) secs: u64,
-    pub(super) gold_block: u16,
-    /// MINEVATES PATCH: short-lived cache of `get_top_block_y` per `(dim, x, z)` to avoid chunk/lookup spikes.
-    pub(super) top_y_cache: HashMap<(String, i32, i32), (i32, u64)>,
+    /// MINEVATES PATCH: half-second tick counter for smooth time-sliced particle emission.
+    pub(super) ticks: u64,
+    /// MINEVATES PATCH: optional relation-specific center marker block state IDs.
+    pub(super) mark_mine: u16,
+    pub(super) mark_clan: u16,
+    pub(super) mark_other: u16,
+    pub(super) mark_preview: u16,
+    /// MINEVATES PATCH: short-lived cache of `get_top_block_y` per `dim -> (x, z)` when `center_markers = true`.
+    pub(super) top_y_cache: HashMap<String, HashMap<(i32, i32), (i32, u64)>>,
     /// Player key to (clan tag, asked at this second), from the Clans plugin.
     pub(super) clans: HashMap<String, (Option<String>, u64)>,
 }
@@ -142,21 +152,23 @@ pub(super) fn describe(th: bool, cl: &Claim) -> String {
     )
 }
 
+/// MINEVATES PATCH: cached clan tag lookup via Clans IPC (30 s TTL per player).
+pub(super) fn clan_tag(st: &mut State, k: &str) -> Option<String> {
+    let now = c::now_secs();
+    if let Some((t, at)) = st.clans.get(k)
+        && now < at + 30
+    {
+        return t.clone();
+    }
+    let t = c::ipc("clans", &serde_json::json!({ "kind": "clan", "player": k })).and_then(|v| v.get("tag")?.as_str().map(str::to_owned));
+    st.clans.insert(k.to_owned(), (t.clone(), now));
+    t
+}
+
 /// Both players are in the same clan. Asks the Clans plugin, at most every 30 s per player.
 pub(super) fn same_clan(st: &mut State, a: &str, b: &str) -> bool {
-    let mut tag = |k: &str| {
-        let now = c::now_secs();
-        if let Some((t, at)) = st.clans.get(k)
-            && now < at + 30
-        {
-            return t.clone();
-        }
-        let t = c::ipc("clans", &serde_json::json!({ "kind": "clan", "player": k })).and_then(|v| v.get("tag")?.as_str().map(str::to_owned));
-        st.clans.insert(k.to_owned(), (t.clone(), now));
-        t
-    };
-    let ta = tag(a);
-    ta.is_some() && ta == tag(b)
+    let ta = clan_tag(st, a);
+    ta.is_some() && ta == clan_tag(st, b)
 }
 
 pub(super) fn is_admin(sender: &CommandSender) -> bool {
@@ -201,7 +213,11 @@ impl Plugin for Claims {
             arrows: HashMap::new(),
             dirty: false,
             secs: 0,
-            gold_block: id_of("gold_block"),
+            ticks: 0,
+            mark_mine: id_of("light_blue_concrete"),
+            mark_clan: id_of("blue_concrete"),
+            mark_other: id_of("orange_concrete"),
+            mark_preview: id_of("yellow_concrete"),
             top_y_cache: HashMap::new(),
             clans: HashMap::new(),
         });
@@ -209,7 +225,8 @@ impl Plugin for Claims {
 
         commands::register(&context);
         events::register(&context)?;
-        context.schedule_repeating_task(20, 20, visual::on_tick);
+        // MINEVATES PATCH: run every 10 ticks (0.5 s) for smooth time-sliced particle borders.
+        context.schedule_repeating_task(10, 10, visual::on_tick);
         Ok(())
     }
 

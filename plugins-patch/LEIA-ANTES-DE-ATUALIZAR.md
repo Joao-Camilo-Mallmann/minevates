@@ -155,17 +155,23 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   `fs.write.data`, `http.outbound` e `network.dns` no `pumpkin.toml`. Instalado
   em 11/12/2026 com `relampago-ligado = false` (só testes).
 - `claims`: visualização aprimorada de terrenos e ferramenta exclusiva. A pá de
-  ouro de terreno (`/claim pa`, indestrutível, cooldown de 5 min, bloqueada para
-  quebra, dano, drop e armazenamento/derretimento em baús/fornalhas; controlada
-  por `exclusive-tool = true`) liga o radar automático ao redor
-  (`view-radius = 48`) a cada 2 s com orçamento de 100 pacotes de partículas
-  (`outline-step = 4`, pilares de 2 partículas nos cantos, visível também em
-  cavernas) e cores por relação: verde (seu), azul/ciano (amigo/clan) e
-  vermelho (outro jogador). O graveto continua inspecionando no clique. Mostra
-  bloco de ouro visual no centro apenas em blocos sólidos seguros, prévia ao
-  vivo em partículas ao demarcar ou redimensionar, `/claim cancelar`, `/claim max`
-  (cooldown de 5 s), aviso na barra de ação ao entrar/sair de terrenos e
-  autocomplete nativo (Tab).
+  ouro de terreno (`/claim pa`, mão principal vazia, indestrutível, cooldown de
+  5 min, bloqueada para quebra, dano, drop e armazenamento/derretimento em
+  baús/fornalhas; controlada por `exclusive-tool = true`) liga o radar ao redor
+  (`view-radius = 48`), também ativável via `/claim ver`. Mostra apenas o
+  terreno atual e vizinhos adjacentes (`adjacent-margin = 4`, índice espacial
+  por chunks) com parede *outlined* de 3 blocos na altura do jogador
+  (`Y-1..=Y+1`, 1 pacote por ponto com `count = 3` nos cantos e `count = 2` nas
+  bordas, recorte em `min(view-radius, 32)`; marcador central opcional em
+  concreto colorido via `center-markers = false`) e emissão fatiada por
+  coordenada do mundo a cada 0,5 s (`refresh-seconds = 1`, `max-particles = 100`,
+  `outline-step = 4` com espaçamento adaptativo). Acessível a daltônicos: formas
+  e cores únicas por relação (`EndRod`/`Glow` para seu; `Heart`/`SoulFireFlame`
+  para mesmo clã; `EnchantedHit`/`WaxOn` para amigo; `AngryVillager`/`Flame` para
+  outro jogador; `Snowflake`/`Smoke` para prévia), além de rótulo, dono e tag do
+  clã na barra de ação. O graveto continua inspecionando no clique. Mostra prévia
+  ao vivo em partículas ao demarcar ou redimensionar, `/claim cancelar`, `/claim max`
+  (cooldown de 5 s) e autocomplete nativo (Tab).
 
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
 não tem cor de tag.
@@ -177,7 +183,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `9cd21855a2829720e30c64c358ea3c09d8210132b02042a3d1d2cabfa6cd6552`
+  sha256 `0bc2dd448c5af6bdaabc928fb8e32a59c2d269d24b8a11e614c54e73b8947837`
 - `clans-0.10.1-minevates.wasm`
   sha256 `2924f48818e359c5f86c492d2fe738caebe775915ba8e57a2a5d924731d0eebd`
 - `eventos-minevates.wasm`

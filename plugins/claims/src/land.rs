@@ -60,6 +60,18 @@ pub struct Config {
     /// MINEVATES PATCH: require the dedicated unbreakable claim shovel (`/claim pa`) instead of any golden shovel.
     #[serde(default = "default_exclusive_tool")]
     pub exclusive_tool: bool,
+    /// MINEVATES PATCH: max particle packets sent per player on each visual refresh cycle.
+    #[serde(default = "default_max_particles")]
+    pub max_particles: usize,
+    /// MINEVATES PATCH: seconds between full-perimeter particle cycles for each player.
+    #[serde(default = "default_refresh_seconds")]
+    pub refresh_seconds: u64,
+    /// MINEVATES PATCH: max edge-to-edge distance from current claim for adjacent claims to render.
+    #[serde(default = "default_adjacent_margin")]
+    pub adjacent_margin: i32,
+    /// MINEVATES PATCH: optional client-side center marker blocks (off by default for FPS and zero desync).
+    #[serde(default)]
+    pub center_markers: bool,
 }
 
 fn default_view_radius() -> i32 {
@@ -72,6 +84,18 @@ fn default_outline_step() -> i32 {
 
 fn default_exclusive_tool() -> bool {
     true
+}
+
+fn default_max_particles() -> usize {
+    100
+}
+
+fn default_refresh_seconds() -> u64 {
+    1
+}
+
+fn default_adjacent_margin() -> i32 {
+    4
 }
 
 impl Default for Config {
@@ -101,6 +125,10 @@ impl Default for Config {
             view_radius: default_view_radius(),
             outline_step: default_outline_step(),
             exclusive_tool: default_exclusive_tool(),
+            max_particles: default_max_particles(),
+            refresh_seconds: default_refresh_seconds(),
+            adjacent_margin: default_adjacent_margin(),
+            center_markers: false,
         }
     }
 }
@@ -115,9 +143,12 @@ impl Config {
         self.min_area = self.min_area.clamp(1, 10_000);
         self.claim_radius = self.claim_radius.clamp(1, 100);
         self.breed_radius = self.breed_radius.clamp(4.0, 64.0);
-        // MINEVATES PATCH: clamp visual radar and outline spacing.
+        // MINEVATES PATCH: clamp visual radar, outline spacing, particle budget, refresh interval and adjacency margin.
         self.view_radius = self.view_radius.clamp(16, 96);
         self.outline_step = self.outline_step.clamp(1, 10);
+        self.max_particles = self.max_particles.clamp(20, 200);
+        self.refresh_seconds = self.refresh_seconds.clamp(1, 4);
+        self.adjacent_margin = self.adjacent_margin.clamp(1, 48);
         self.claim_tool = short(&self.claim_tool).to_lowercase();
         self.inspect_tool = short(&self.inspect_tool).to_lowercase();
         self.worlds = self.worlds.iter().map(|w| short(w).to_lowercase()).filter(|w| !w.is_empty()).collect();
@@ -187,6 +218,13 @@ impl Claim {
         dx.max(dz)
     }
 
+    /// MINEVATES PATCH: Chebyshev edge-to-edge distance between two claims (1 if touching, 0 if overlapping).
+    pub fn rect_distance(&self, other: &Claim) -> i32 {
+        let dx = (self.x1 - other.x2).max(other.x1 - self.x2).max(0);
+        let dz = (self.z1 - other.z2).max(other.z1 - self.z2).max(0);
+        dx.max(dz)
+    }
+
     pub fn is_corner(&self, x: i32, z: i32) -> bool {
         (x == self.x1 || x == self.x2) && (z == self.z1 || z == self.z2)
     }
@@ -225,7 +263,10 @@ pub struct Book {
     pub claims: Vec<Claim>,
     /// Chunk to the claims touching it. Rebuilt after every change.
     #[serde(skip)]
-    index: HashMap<(String, i32, i32), Vec<usize>>,
+    index: HashMap<String, HashMap<(i32, i32), Vec<usize>>>,
+    /// MINEVATES PATCH: incremented on every `reindex()` so per-player caches can invalidate in O(1).
+    #[serde(skip)]
+    pub version: u64,
 }
 
 fn order(a: i32, b: i32) -> (i32, i32) {
@@ -235,21 +276,39 @@ fn order(a: i32, b: i32) -> (i32, i32) {
 impl Book {
     pub fn reindex(&mut self) {
         self.index.clear();
+        self.version = self.version.wrapping_add(1);
         for (i, c) in self.claims.iter().enumerate() {
+            let dim_map = self.index.entry(c.dim.clone()).or_default();
             for cx in (c.x1 >> 4)..=(c.x2 >> 4) {
                 for cz in (c.z1 >> 4)..=(c.z2 >> 4) {
-                    self.index.entry((c.dim.clone(), cx, cz)).or_default().push(i);
+                    dim_map.entry((cx, cz)).or_default().push(i);
                 }
             }
         }
     }
 
     pub fn at(&self, dim: &str, x: i32, z: i32) -> Option<&Claim> {
-        // Avoid allocating a key for every block event: most chunks have no claim at all
         if self.claims.is_empty() {
             return None;
         }
-        self.index.get(&(dim.to_owned(), x >> 4, z >> 4))?.iter().map(|i| &self.claims[*i]).find(|c| c.covers(x, z))
+        self.index
+            .get(dim)?
+            .get(&(x >> 4, z >> 4))?
+            .iter()
+            .filter_map(|&i| self.claims.get(i))
+            .find(|c| c.covers(x, z))
+    }
+
+    pub fn at_index(&self, dim: &str, x: i32, z: i32) -> Option<usize> {
+        if self.claims.is_empty() {
+            return None;
+        }
+        self.index
+            .get(dim)?
+            .get(&(x >> 4, z >> 4))?
+            .iter()
+            .copied()
+            .find(|&i| self.claims.get(i).is_some_and(|c| c.covers(x, z)))
     }
 
     pub fn at_id(&self, dim: &str, x: i32, z: i32) -> Option<u64> {
@@ -424,19 +483,76 @@ impl Book {
         Ok(MaxSquare { radius: r, side, area, limited_by_neighbor })
     }
 
-    /// MINEVATES PATCH: claims in `dim` within `radius` blocks of `(x, z)`, sorted closest first.
-    pub fn nearby(&self, dim: &str, x: i32, z: i32, radius: i32) -> Vec<&Claim> {
-        let mut list: Vec<(&Claim, i32)> = self
-            .claims
-            .iter()
-            .filter(|c| c.dim == dim)
-            .filter_map(|c| {
+    /// MINEVATES PATCH: indices of claims in `dim` within `radius` blocks of `(x, z)`, using chunk spatial index.
+    pub fn nearby_indices(&self, dim: &str, x: i32, z: i32, radius: i32) -> Vec<usize> {
+        if self.claims.is_empty() || radius < 0 {
+            return Vec::new();
+        }
+        let Some(chunks) = self.index.get(dim) else {
+            return Vec::new();
+        };
+        let mut indices: Vec<usize> = Vec::new();
+        for cx in ((x - radius) >> 4)..=((x + radius) >> 4) {
+            for cz in ((z - radius) >> 4)..=((z + radius) >> 4) {
+                if let Some(bucket) = chunks.get(&(cx, cz)) {
+                    indices.extend_from_slice(bucket);
+                }
+            }
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        let mut list: Vec<(usize, i32, u64)> = indices
+            .into_iter()
+            .filter_map(|i| {
+                let c = self.claims.get(i)?;
                 let d = c.distance(x, z);
-                (d <= radius).then_some((c, d))
+                (d <= radius).then_some((i, d, c.id))
             })
             .collect();
-        list.sort_by_key(|(_, d)| *d);
-        list.into_iter().map(|(c, _)| c).collect()
+        list.sort_by_key(|&(_, d, id)| (d, id));
+        list.into_iter().map(|(i, _, _)| i).collect()
+    }
+
+    /// MINEVATES PATCH: claims in `dim` within `radius` blocks of `(x, z)`, using chunk spatial index, sorted closest first.
+    pub fn nearby(&self, dim: &str, x: i32, z: i32, radius: i32) -> Vec<&Claim> {
+        self.nearby_indices(dim, x, z, radius)
+            .into_iter()
+            .filter_map(|i| self.claims.get(i))
+            .collect()
+    }
+
+    /// MINEVATES PATCH: indices of current claim + directly adjacent claims (or closest claims in wilderness).
+    pub fn visible_claim_indices(&self, dim: &str, x: i32, z: i32, view_radius: i32, adjacent_margin: i32, max_adjacent: usize) -> Vec<usize> {
+        let near = self.nearby_indices(dim, x, z, view_radius);
+        if let Some(cur_idx) = self.at_index(dim, x, z) {
+            let Some(cur) = self.claims.get(cur_idx) else {
+                return Vec::new();
+            };
+            let mut out = Vec::with_capacity(1 + max_adjacent);
+            out.push(cur_idx);
+            for idx in near {
+                if idx != cur_idx
+                    && let Some(cl) = self.claims.get(idx)
+                    && cur.rect_distance(cl) <= adjacent_margin
+                {
+                    out.push(idx);
+                    if out.len() >= 1 + max_adjacent {
+                        break;
+                    }
+                }
+            }
+            out
+        } else {
+            near.into_iter().take(max_adjacent).collect()
+        }
+    }
+
+    /// MINEVATES PATCH: current claim + directly adjacent claims (or closest claims in wilderness).
+    pub fn visible_claims(&self, dim: &str, x: i32, z: i32, view_radius: i32, adjacent_margin: i32, max_adjacent: usize) -> Vec<&Claim> {
+        self.visible_claim_indices(dim, x, z, view_radius, adjacent_margin, max_adjacent)
+            .into_iter()
+            .filter_map(|i| self.claims.get(i))
+            .collect()
     }
 }
 
@@ -632,6 +748,43 @@ pub fn outline_rect(x1: i32, z1: i32, x2: i32, z2: i32, step: i32, center: Optio
     out
 }
 
+/// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
+pub fn adaptive_step(base_step: i32, visible_claims: usize) -> i32 {
+    let base = base_step.clamp(1, 10);
+    if visible_claims >= 8 {
+        (base * 2).clamp(1, 10)
+    } else if visible_claims >= 5 {
+        (base + 2).clamp(1, 10)
+    } else {
+        base
+    }
+}
+
+/// MINEVATES PATCH: allocate particle budget fairly across remaining visible claims so later claims are not starved.
+pub fn claim_budget_share(remaining_budget: usize, remaining_claims: usize) -> usize {
+    if remaining_claims == 0 || remaining_budget == 0 {
+        return 0;
+    }
+    if remaining_claims == 1 {
+        return remaining_budget;
+    }
+    (remaining_budget / remaining_claims).max(4).min(remaining_budget)
+}
+
+/// MINEVATES PATCH: take one deterministic world-coordinate slice of perimeter points for smooth emission without walking flicker.
+pub fn slice_points(pts: &[(i32, i32, bool)], step: i32, slice: usize, total_slices: usize) -> Vec<(i32, i32, bool)> {
+    if total_slices <= 1 {
+        return pts.to_vec();
+    }
+    let step = step.max(1);
+    let n = total_slices as i32;
+    let target = (slice % total_slices) as i32;
+    pts.iter()
+        .copied()
+        .filter(|&(bx, bz, _)| (bx.div_euclid(step) + bz.div_euclid(step)).rem_euclid(n) == target)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -820,5 +973,94 @@ mod tests {
         let capped = outline_rect(0, 0, 100, 100, 2, Some((0, 0)), 100, 12);
         assert_eq!(capped.len(), 12);
         assert!(capped.iter().any(|&(x, z, c)| !c && (x == 0 || x == 100) && z > 0));
+    }
+
+    #[test]
+    fn visual_config_and_budget_helpers() {
+        let partial: Config = toml::from_str("view-radius = 64\n").unwrap();
+        assert_eq!(partial.view_radius, 64);
+        assert_eq!(partial.max_particles, 100);
+        assert_eq!(partial.refresh_seconds, 1);
+        assert_eq!(partial.adjacent_margin, 4);
+        assert!(!partial.center_markers);
+
+        let clamped = Config { max_particles: 5, refresh_seconds: 99, adjacent_margin: 99, ..Config::default() }.cleaned();
+        assert_eq!(clamped.max_particles, 20);
+        assert_eq!(clamped.refresh_seconds, 4);
+        assert_eq!(clamped.adjacent_margin, 48);
+        let clamped_high = Config { max_particles: 999, refresh_seconds: 0, adjacent_margin: 0, ..Config::default() }.cleaned();
+        assert_eq!(clamped_high.max_particles, 200);
+        assert_eq!(clamped_high.refresh_seconds, 1);
+        assert_eq!(clamped_high.adjacent_margin, 1);
+
+        assert_eq!(adaptive_step(4, 1), 4);
+        assert_eq!(adaptive_step(4, 4), 4);
+        assert_eq!(adaptive_step(4, 5), 6);
+        assert_eq!(adaptive_step(4, 8), 8);
+        assert_eq!(adaptive_step(4, 12), 8);
+        assert_eq!(adaptive_step(7, 12), 10);
+
+        // 100 packets across 12 claims: floor is 4 (1 packet/corner), none are starved, last gets remaining
+        assert_eq!(claim_budget_share(0, 12), 0);
+        assert_eq!(claim_budget_share(100, 0), 0);
+        assert_eq!(claim_budget_share(37, 1), 37);
+        let mut budget = 100;
+        let mut shares = Vec::new();
+        for i in 0..12 {
+            let s = claim_budget_share(budget, 12 - i);
+            shares.push(s);
+            budget -= s;
+        }
+        assert_eq!(budget, 0);
+        assert!(shares.iter().all(|&s| s >= 4));
+    }
+
+    #[test]
+    fn adjacent_visible_claims_and_slicing() {
+        let cfg = Config::default().cleaned();
+        let mut b = Book::default();
+        // Current claim (id 1): 0..19, 0..19
+        b.create(&cfg, "amy", "Amy", OW, (0, 0), (19, 19), 5000, 1).unwrap();
+        // Touching neighbor (id 2): 20..39, 0..19 (rect_distance == 1)
+        b.create(&cfg, "bob", "Bob", OW, (20, 0), (39, 19), 5000, 1).unwrap();
+        // Touching neighbor on negative side (id 3): -15..-1, 0..19 (rect_distance == 1)
+        b.create(&cfg, "cat", "Cat", OW, (-15, 0), (-1, 19), 5000, 1).unwrap();
+        // Far claim within view_radius 48 but outside adjacent_margin 16 (id 4): 40..59, 0..19 (rect_distance == 21)
+        b.create(&cfg, "dan", "Dan", OW, (40, 0), (59, 19), 5000, 1).unwrap();
+
+        let c1 = b.claims[0].clone();
+        let c2 = b.claims[1].clone();
+        let c4 = b.claims[3].clone();
+        assert_eq!(c1.rect_distance(&c2), 1);
+        assert_eq!(c1.rect_distance(&c4), 21);
+
+        // Standing inside Amy's claim: sees Amy (1) + Bob (2) + Cat (3) within 4 blocks, excludes Dan (4)
+        let vis: Vec<u64> = b.visible_claims(OW, 10, 10, 48, 4, 4).into_iter().map(|c| c.id).collect();
+        assert_eq!(vis, vec![1, 2, 3]);
+        // Claim at rect_distance == 5 is excluded when adjacent_margin == 4
+        b.create(&cfg, "eva", "Eva", OW, (0, 25), (19, 35), 5000, 1).unwrap();
+        let vis2: Vec<u64> = b.visible_claims(OW, 10, 10, 48, 4, 4).into_iter().map(|c| c.id).collect();
+        assert_eq!(vis2, vec![1, 2, 3]);
+
+        // Standing in wilderness: caps at max_adjacent=2 closest
+        let wild: Vec<u64> = b.visible_claims(OW, 10, -5, 48, 16, 2).into_iter().map(|c| c.id).collect();
+        assert_eq!(wild.len(), 2);
+
+        // slice_points partitions all points cleanly by world coordinates (independent of Vec prefix)
+        let pts = vec![(0, 0, true), (4, 0, false), (8, 0, false), (12, 0, true), (12, 4, false)];
+        let s0 = slice_points(&pts, 4, 0, 2);
+        let s1 = slice_points(&pts, 4, 1, 2);
+        assert_eq!(s0.len() + s1.len(), pts.len());
+        assert_eq!(s0, vec![(0, 0, true), (8, 0, false), (12, 4, false)]);
+        assert_eq!(s1, vec![(4, 0, false), (12, 0, true)]);
+        // Removing first point does not shift remaining points' slice assignment
+        let s1_shifted = slice_points(&pts[1..], 4, 1, 2);
+        assert_eq!(s1_shifted, s1);
+
+        // Regression: removing middle claim reindexes cleanly without stale index / panic
+        assert!(b.remove(2).is_some());
+        assert!(b.at(OW, 25, 10).is_none());
+        let after_rm: Vec<u64> = b.visible_claims(OW, 10, 10, 48, 4, 4).into_iter().map(|c| c.id).collect();
+        assert_eq!(after_rm, vec![1, 3]);
     }
 }

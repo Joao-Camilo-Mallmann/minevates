@@ -65,7 +65,7 @@ macro_rules! needs_build {
 struct OnBreak;
 impl EventHandler<BlockBreakEvent> for OnBreak {
     fn handle(&self, _server: Server, mut e: Data<BlockBreakEvent>) -> Data<BlockBreakEvent> {
-        // MINEVATES PATCH: the dedicated claim shovel never breaks blocks, and breaking a fake center gold block resyncs it.
+        // MINEVATES PATCH: the dedicated claim shovel never breaks blocks, and breaking an optional fake center marker resyncs it.
         if let Some(p) = e.player.as_ref() {
             reset_center_at(p, (e.block_pos.x, e.block_pos.y, e.block_pos.z));
             if holding_exclusive_shovel(p) {
@@ -458,7 +458,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
     }
 }
 
-/// MINEVATES PATCH: clear client-side center markers on respawn so they resync cleanly.
+/// MINEVATES PATCH: clear optional client-side center markers on respawn so they resync cleanly.
 struct OnRespawn;
 impl EventHandler<PlayerRespawnEvent> for OnRespawn {
     fn handle(&self, _server: Server, e: Data<PlayerRespawnEvent>) -> Data<PlayerRespawnEvent> {
@@ -472,7 +472,7 @@ impl EventHandler<PlayerRespawnEvent> for OnRespawn {
     }
 }
 
-/// MINEVATES PATCH: clear client-side center markers and stale resize on world change.
+/// MINEVATES PATCH: clear optional client-side center markers and stale resize on world change.
 struct OnWorldChange;
 impl EventHandler<PlayerChangedWorldEvent> for OnWorldChange {
     fn handle(&self, _server: Server, e: Data<PlayerChangedWorldEvent>) -> Data<PlayerChangedWorldEvent> {

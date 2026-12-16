@@ -6,7 +6,7 @@ use pumpkin_plugin_api::{Context, Server};
 
 use crate::land::{self, Claim};
 
-use super::tool::{claim_shovel, has_exclusive_shovel};
+use super::tool::{claim_shovel, has_exclusive_shovel, is_holding_claim_tool};
 use super::visual::{clear_center_marks, show, show_with_budget};
 use super::{ADMIN_VERBS, NS, PLAYER_VERBS, PREFIX, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
 
@@ -32,10 +32,14 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
     match verb {
         "claim" => {
             let (Some(p), Some((k, dim, x, z))) = (&player, &spot) else { return ingame() };
-            // MINEVATES PATCH: /claim pa gives the dedicated unbreakable claim shovel with a 5-min persistent cooldown.
+            // MINEVATES PATCH: /claim pa gives the dedicated unbreakable claim shovel into an empty main hand with a 5-min persistent cooldown.
             if arg.eq_ignore_ascii_case("pa") || arg.eq_ignore_ascii_case("ferramenta") || arg.eq_ignore_ascii_case("tool") {
                 if has_exclusive_shovel(p) {
                     return vec![tr(th, "&eคุณมีพลั่วจองที่ดินอยู่แล้ว", "&eVoce ja tem a Pa de Terreno no inventario").to_owned()];
+                }
+                let slot = p.get_selected_slot();
+                if slot >= 9 || !c::game::is_empty(&p.get_inventory_item(slot)) {
+                    return vec![tr(th, "&cกรุณาปล่อยมือหลักให้ว่างก่อนรับพลั่วจองที่ดิน", "&cDeixe a mao principal vazia para receber a Pa de Terreno").to_owned()];
                 }
                 let now = c::now_secs();
                 let last = st.ledgers.get(k).map_or(0, |l| l.last_tool);
@@ -43,14 +47,26 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     let rem = last + 300 - now;
                     return vec![format!("&eAguarde {rem}s para pegar outra Pa de Terreno")];
                 }
-                return vec![if c::game::give_stack(p, claim_shovel()) {
-                    let ledger = st.ledgers.entry(k.clone()).or_default();
-                    ledger.name = p.get_name();
-                    ledger.last_tool = now;
-                    st.dirty = true;
-                    tr(th, "&aได้รับพลั่วจองที่ดินแล้ว", "&aVoce recebeu a Pa de Terreno &7(indestrutivel, exclusiva para terrenos)").to_owned()
+                p.set_inventory_item(slot, Some(claim_shovel()));
+                let ledger = st.ledgers.entry(k.clone()).or_default();
+                ledger.name = p.get_name();
+                ledger.last_tool = now;
+                st.dirty = true;
+                return vec![tr(th, "&aได้รับพลั่วจองที่ดินแล้ว", "&aVoce recebeu a Pa de Terreno &7(indestrutivel, exclusiva para terrenos)").to_owned()];
+            }
+            // MINEVATES PATCH: /claim ver toggles manual nearby claim visualization without holding the shovel.
+            if arg.eq_ignore_ascii_case("ver") || arg.eq_ignore_ascii_case("visualizar") || arg.eq_ignore_ascii_case("view") {
+                let holding = is_holding_claim_tool(&st.cfg, p);
+                let session = st.sessions.entry(k.clone()).or_default();
+                session.radar_on = !session.radar_on;
+                let on = session.radar_on;
+                if !on && !holding {
+                    clear_center_marks(p, session);
+                }
+                return vec![if on {
+                    tr(th, "&bเปิดการแสดงผลที่ดินแล้ว", "&bVisualizacao de terrenos ligada &7(use /claim ver novamente para desligar)").to_owned()
                 } else {
-                    tr(th, "&cช่องเก็บของเต็ม", "&cInventario cheio: libere um espaco para receber a Pa de Terreno").to_owned()
+                    tr(th, "&eปิดการแสดงผลที่ดินแล้ว", "&eVisualizacao de terrenos desligada &7(segurar a Pa de Terreno continua mostrando)").to_owned()
                 }];
             }
             // MINEVATES PATCH: /claim cancelar clears active corner/resize selection; /claim max reports max square here.
@@ -80,9 +96,13 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 }
                 session.last_max_at = now;
                 let near: Vec<Claim> = st.book.nearby(dim, *x, *z, st.cfg.view_radius).into_iter().take(3).cloned().collect();
-                let mut budget = 100;
-                for cl in &near {
-                    show_with_budget(st, p, cl, &mut budget);
+                let mut budget = st.cfg.max_particles;
+                let total = near.len();
+                for (idx, cl) in near.iter().enumerate() {
+                    let share = land::claim_budget_share(budget, total - idx);
+                    let mut local = share;
+                    show_with_budget(st, p, cl, &mut local);
+                    budget -= share - local;
                 }
                 return match st.book.max_square_radius(&st.cfg, k, dim, *x, *z, left) {
                     Ok(ms) => {
@@ -283,8 +303,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
         }
         "version" => vec![format!("&fClaims {VERSION}")],
         _ => vec![
-            format!("&eClaims: {}", tr(th, "คลิกขวาสองมุมด้วยพลั่วทองเพื่อจองที่ดิน คลิกด้วยไม้ (stick) เพื่อดูเจ้าของ", "clique com o botao direito em dois cantos com uma pa de ouro para criar um Terreno, um graveto mostra o dono")),
-            format!("&f/claim [{}] &7| &f/abandonclaim &7| &f/trust &7| &f/containertrust &7| &f/accesstrust &7| &f/untrust &7| &f/trustlist &7| &f/claimslist &7| &f/claimexplosions", tr(th, "รัศมี", "raio")),
+            format!("&eClaims: {}", tr(th, "คลิกขวาสองมุมด้วยพลั่วจองที่ดิน (/claim pa) เพื่อจองที่ดิน คลิกด้วยไม้ (stick) เพื่อดูเจ้าของ", "clique com o botao direito em dois cantos com a Pa de Terreno (/claim pa) para criar um Terreno, ou use um graveto para inspecionar")),
+            format!("&f/claim [{}|pa|ver|max|cancelar] &7| &f/abandonclaim &7| &f/trust &7| &f/containertrust &7| &f/accesstrust &7| &f/untrust &7| &f/trustlist &7| &f/claimslist &7| &f/claimexplosions", tr(th, "รัศมี", "raio")),
         ],
     }
 }
@@ -355,7 +375,7 @@ pub(super) fn register(context: &Context) {
     for verb in PLAYER_VERBS {
         let mut cmd = Command::new(&[(*verb).to_owned()], "Claims").execute(Cmd::plain(verb, "args"));
         let (literals, arg_name): (&[&str], &str) = match *verb {
-            "claim" => (&["pa", "max", "cancelar"], "raio"),
+            "claim" => (&["pa", "ver", "max", "cancelar"], "raio"),
             "abandonallclaims" => (&["confirm"], "args"),
             "trust" | "containertrust" | "accesstrust" => (&["clan", "public"], "jogador"),
             "untrust" => (&["clan", "public", "all"], "jogador"),
