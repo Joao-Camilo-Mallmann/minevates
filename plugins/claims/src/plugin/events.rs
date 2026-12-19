@@ -1,14 +1,15 @@
 //! Protection event handlers for Claims.
 use mcsv_common as c;
-use pumpkin_plugin_api::common::{BlockPos, ClickType};
+use pumpkin_plugin_api::common::{BlockPos, ClickType, Hand};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
-    BlockSpreadEvent, CreatureSpawnEvent, EntityBreedEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
+    BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
     InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerDeathEvent,
     PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent,
     SignChangeEvent,
 };
 use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::wit::pumpkin::plugin::event::EntityInteractionAction;
 use pumpkin_plugin_api::{Context, GameRule, GameRuleValue, Server};
 
 use crate::land;
@@ -18,7 +19,7 @@ use super::tool::{
     offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
 use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
-use super::{NS, PREFIX, debug, describe, key, now_ms, same_clan, tr, try_lock};
+use super::{NS, PREFIX, State, debug, describe, key, now_ms, same_clan, tr, try_lock};
 
 fn deny(p: &Player, th: bool, owner: &str) {
     c::action_bar(p, &format!("&c{} {owner}", tr(th, "ที่นี่เป็นที่ดินของ", "Este Terreno pertence a")));
@@ -51,33 +52,109 @@ fn level_name(level: u8) -> &'static str {
 /// May this player do something needing `need` at this column? Says why not.
 fn may(p: &Player, x: i32, z: i32, need: u8) -> bool {
     // MINEVATES PATCH: fail closed if the state lock is busy.
-    let Some(guard) = try_lock() else {
+    let Some(mut guard) = try_lock() else {
         debug(&format!("{} BLOQUEADO em {x},{z}: estado do plugin ocupado", p.get_name()));
         return false;
     };
-    let Some(st) = guard.as_ref() else { return true };
+    let Some(st) = guard.as_mut() else { return true };
     let dim = p.get_world().get_dimension();
-    let Some(cl) = st.book.at(&dim, x, z) else { return true };
     let k = key(p);
     let name = p.get_name();
-    let level = cl.level_of(&k, &name.to_lowercase());
+    if st.ignoring.contains(&k) {
+        debug(&format!("liberado {name} em {x},{z} (admin ignorando terrenos)"));
+        return true;
+    }
+    let lower = name.to_lowercase();
+    // MINEVATES PATCH: a peaceful clan's land and the band around it (issue #103)
+    let pacifico = st.book.pacifico_em(&st.pacificos, &dim, x, z, st.cfg.pacifico_faixa).map(|(pc, cl)| (pc.tag.clone(), pc.membros.contains(&k) || cl.level_of(&k, &lower) >= need));
+    let Some(cl) = st.book.at(&dim, x, z) else {
+        return match pacifico {
+            Some((tag, false)) => {
+                negar_pacifico(st, p, &tag, &dim, x, z);
+                false
+            }
+            _ => true,
+        };
+    };
+    let level = cl.level_of(&k, &lower);
     let about = format!("{name} em {x},{z}: terreno #{} de {}, precisa de {}, tem {}", cl.id, cl.owner_name, level_name(need), level_name(level));
-    if st.ignoring.contains(&k) || level >= need {
-        debug(&format!("liberado {about}{}", if level >= need { "" } else { " (admin ignorando terrenos)" }));
+    if level >= need || pacifico.as_ref().is_some_and(|(_, ok)| *ok) {
+        debug(&format!("liberado {about}{}", if level >= need { "" } else { " (pelo clan pacifico)" }));
         return true;
     }
     let (owner, owner_name, clan_level) = (cl.owner.clone(), cl.owner_name.clone(), cl.trust.get(land::CLAN).copied().unwrap_or(0));
-    let mut guard = guard;
-    let Some(st) = guard.as_mut() else { return false };
     if clan_level >= need && same_clan(st, &k, &owner) {
         debug(&format!("liberado {about} (pelo cla)"));
         return true;
+    }
+    if let Some((tag, _)) = pacifico {
+        negar_pacifico(st, p, &tag, &dim, x, z);
+        return false;
     }
     debug(&format!("BLOQUEADO {about}"));
     let th = st.cfg.thai();
     st.sessions.entry(k).or_default().last_deny_at = c::now_secs();
     deny(p, th, &owner_name);
     false
+}
+
+/// MINEVATES PATCH: says no on a peaceful clan's land and keeps an alert for the staff.
+fn negar_pacifico(st: &mut State, p: &Player, tag: &str, dim: &str, x: i32, z: i32) {
+    c::action_bar(p, &format!("&a☮ Territorio pacifico do [{tag}]: &cgriefing aqui e punido"));
+    let k = key(p);
+    let now = c::now_secs();
+    st.sessions.entry(k.clone()).or_default().last_deny_at = now;
+    debug(&format!("BLOQUEADO {} em {x},{z}: territorio do clan pacifico [{tag}]", p.get_name()));
+    if st.alertado.get(&k).is_some_and(|at| now < at + 30) {
+        return;
+    }
+    st.alertado.insert(k.clone(), now);
+    let mundo = dim.trim_start_matches("minecraft:");
+    st.alertas.push((k, format!("{} tentou mexer no territorio pacifico do [{tag}] ({mundo} {x} {z})", p.get_name())));
+}
+
+/// MINEVATES PATCH: once a second: which clans are peaceful, the warning on entering their land and the alerts
+/// for the staff (issue #103).
+pub(super) fn pacificos_tick(st: &mut State, players: &[Player]) {
+    let now = c::now_secs();
+    // MINEVATES PATCH: peaceful clans (issue #103)
+    if st.secs % 10 == 1 {
+        st.pacificos = c::ipc("clans", &serde_json::json!({ "kind": "pacificos" }))
+            .and_then(|v| v.get("clans").cloned())
+            .and_then(|v| serde_json::from_value::<Vec<serde_json::Value>>(v).ok())
+            .map(|list| {
+                list.iter()
+                    .map(|c| land::Pacifico {
+                        tag: c.get("tag").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
+                        membros: c.get("membros").and_then(serde_json::Value::as_array).map(|m| m.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_else(|| std::mem::take(&mut st.pacificos));
+    }
+    for p in players {
+        let k = key(p);
+        let at = p.get_position();
+        let aqui = st
+            .book
+            .pacifico_em(&st.pacificos, &p.get_world().get_dimension(), at.0.floor() as i32, at.2.floor() as i32, st.cfg.pacifico_faixa)
+            .filter(|(pc, _)| !pc.membros.contains(&k))
+            .map(|(pc, _)| pc.tag.clone());
+        if st.vistos.get(&k) != Some(&aqui) {
+            if let Some(tag) = &aqui {
+                c::tell(p, &format!("{PREFIX}&a☮ Voce entrou no territorio pacifico do clan [{tag}]. &7Este clan nao compete: griefing aqui e punido."));
+                c::action_bar(p, &format!("&a☮ Territorio pacifico do [{tag}]"));
+                st.sessions.entry(k.clone()).or_default().last_deny_at = now;
+            }
+            st.vistos.insert(k, aqui);
+        }
+    }
+    for (_, texto) in std::mem::take(&mut st.alertas) {
+        for staff in players.iter().filter(|s| s.has_permission(&format!("{NS}:admin"))) {
+            c::tell(staff, &format!("{PREFIX}&c[Alerta] &f{texto}"));
+        }
+        let _ = c::ipc("eventos", &serde_json::json!({ "kind": "discord", "admin": true, "texto": format!("🚨 {texto}") }));
+    }
 }
 
 type Data<E> = <E as FromIntoEvent>::Data;
@@ -218,7 +295,11 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
 
 /// Explosions carry no world, so a claim at these columns in any dimension counts.
 fn blast_blocked(x: i32, z: i32) -> bool {
-    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_explosions && st.book.claims.iter().any(|cl| !cl.explosions && cl.distance(x, z) <= 6))
+    // MINEVATES PATCH: a peaceful clan's band too (issue #103)
+    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+        st.cfg.protect_explosions && st.book.claims.iter().any(|cl| !cl.explosions && cl.distance(x, z) <= 6)
+            || st.book.claims.iter().any(|cl| st.pacificos.iter().any(|p| p.membros.contains(&cl.owner)) && cl.distance(x, z) <= st.cfg.pacifico_faixa + 6)
+    })
 }
 
 struct OnEntityExplode;
@@ -443,24 +524,30 @@ impl EventHandler<PlayerInteractEntityEvent> for OnUseEntity {
     }
 }
 
-/// MINEVATES PATCH: no calf when the pen around the parents is full; players nearby are told why.
-struct OnBreed;
-impl EventHandler<EntityBreedEvent> for OnBreed {
-    fn handle(&self, server: Server, mut e: Data<EntityBreedEvent>) -> Data<EntityBreedEvent> {
+/// MINEVATES PATCH: no feeding for breeding when the pen around the animal is full; the player
+/// is told why. Checked on feeding, not on `EntityBreedEvent`: any plugin listening to that event
+/// makes Pumpkin tick all entities one after another (`plugins_observe_entity_ticks`).
+struct OnFeed;
+impl EventHandler<PlayerInteractEntityEvent> for OnFeed {
+    fn handle(&self, _server: Server, mut e: Data<PlayerInteractEntityEvent>) -> Data<PlayerInteractEntityEvent> {
+        if matches!(e.action, EntityInteractionAction::Attack) {
+            return e;
+        }
         let Some(cfg) = try_lock().as_ref().and_then(|g| g.as_ref()).map(|st| st.cfg.clone()) else { return e };
         if !cfg.breed_limit {
             return e;
         }
-        // The event has ids only; someone fed the parents, so look around the players
-        let players = server.get_all_players();
-        let Some(mother) = players.iter().find_map(|p| p.as_entity().get_nearby_entities(32.0, 32.0, 32.0).into_iter().find(|x| x.get_id() as i32 == e.mother_id))
-        else {
+        let Some(hand) = e.player.get_inventory().get_item_in_hand(Hand::Right) else { return e };
+        let Some(animal) = e.player.as_entity().get_nearby_entities(8.0, 8.0, 8.0).into_iter().find(|x| x.get_id() as i32 == e.entity_id) else {
             return e;
         };
-        let kind = land::snake(&format!("{:?}", mother.get_type()));
+        let kind = land::snake(&format!("{:?}", animal.get_type()));
+        if !land::breeding_food(&kind, &hand.get_registry_key()) {
+            return e;
+        }
         let r = cfg.breed_radius;
         let (mut same, mut total) = (0, 0);
-        for other in mother.get_nearby_entities(r, r, r) {
+        for other in animal.get_nearby_entities(r, r, r) {
             let k = land::snake(&format!("{:?}", other.get_type()));
             if land::is_animal(&k) {
                 total += 1;
@@ -469,13 +556,8 @@ impl EventHandler<EntityBreedEvent> for OnBreed {
         }
         if let Some(why) = land::breed_blocked(&cfg, &kind, same, total) {
             e.cancelled = true;
-            let at = mother.get_position();
-            let world = mother.get_world().get_dimension();
-            for p in &players {
-                if p.get_world().get_dimension() == world && c::game::dist2(p.get_position(), at) <= 64.0 {
-                    c::tell(&p, &why);
-                }
-            }
+            // One packet per right click (26.1+ Java sends only interact-at; Bedrock one action)
+            c::tell(&e.player, &why);
         }
         e
     }
@@ -607,7 +689,7 @@ pub(super) fn register(context: &Context) -> Result<(), String> {
     context.register_event_handler(OnSpread, EventPriority::Normal, true)?;
     context.register_event_handler(OnHit, EventPriority::Normal, true)?;
     context.register_event_handler(OnUseEntity, EventPriority::Normal, true)?;
-    context.register_event_handler(OnBreed, EventPriority::Normal, true)?;
+    context.register_event_handler(OnFeed, EventPriority::Normal, true)?;
     context.register_event_handler(OnLaunch, EventPriority::Normal, false)?;
     context.register_event_handler(OnDeath, EventPriority::Normal, true)?;
     context.register_event_handler(OnRespawn, EventPriority::Normal, false)?;

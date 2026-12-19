@@ -7,15 +7,17 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 ## 1. Mapa de arquivos
 
 - `plugins/claims/src/land.rs` — lógica pura (sem API do Pumpkin), testável via `cargo test -p claims`:
-  - `Config` (`view_radius = 16` clamp `8..=48`, `outline_step = 4` clamp `1..=10`, `exclusive_tool = true`, `max_particles = 100` clamp `20..=200`, `refresh_seconds = 1` clamp `1..=4`, `adjacent_margin = 4` clamp `1..=48`, `center_markers = false`).
+  - `Config` (`view_radius = 16` clamp `8..=48`, `outline_step = 4` clamp `1..=10`, `exclusive_tool = true`, `max_particles = 100` clamp `20..=200`, `refresh_seconds = 1` clamp `1..=4`, `adjacent_margin = 4` clamp `1..=48`, `center_markers = false`, `border_blocks = false`, `border_always = false`, `pacifico_faixa = 16`; os padrões do código não mudam nada, quem liga `border-blocks` é o `config.toml` do servidor).
+  - `Line`, `Cell`, `line_cell` (desenho de cada relação contado a partir do canto), `square_around` (tamanho digitado em `/claim criar <n>`), `safe_for_border`, `max_fits_text` / `max_blocked_text` (textos do `/claim max`; `[[rótulo|/comando]]` vira botão em `commands::rich`).
+  - `Pacifico` e `Book::pacifico_em` (clan pacífico, issue #103).
   - `Ledger` (`accrued`, `bonus`, `last_tool: u64` para cooldown persistente do `/claim pa`).
   - `Book::preview_create`, `Book::preview_resize`, `Book::max_square_radius` (retorna `blocking_claim`), `Book::nearby_indices` / `Book::nearby` (índice `HashMap<String, HashMap<(i32, i32), Vec<usize>>>` sem alocação de chave por busca), `Book::visible_claim_indices` / `Book::visible_claims` (busca adjacentes pelas faixas de chunks da borda do terreno atual, funcionando para terrenos >32 blocos) e `Book::version` para invalidação de cache.
   - `outline_rect(x1, z1, x2, z2, step, center, max_dist, cap)`, `adaptive_step`, `claim_budget_share`, `slice_points` (fatiamento determinístico por coordenadas do mundo) — algoritmo `O(perímetro visível)` com janela `[centro ± max_dist]`.
 - `plugins/claims/src/plugin/mod.rs` — `Claims` (`Plugin`), `STATE: Mutex<Option<State>>`, `Session` (inclui `radar_on` do `/claim ver` e cache `last_max_sq`), `State` (`ticks`, `secs`), scheduler a cada 10 ticks (0,5 s), helpers compartilhados (`try_lock`, `problem`, `short_problem`, `clan_tag`, `same_clan`, etc.).
 - `plugins/claims/src/plugin/tool.rs` — criação e detecção da Pá de Terreno (`claim_shovel`, `is_exclusive_shovel`, `holding_exclusive_shovel`, `offhand_exclusive_shovel`, `has_exclusive_shovel`) e `tool_click` (com revalidação de existência, dimensão e posse no resize).
-- `plugins/claims/src/plugin/visual.rs` — `Relation` (`Mine`, `Clan`, `Trusted`, `Other`, usando `direct_level_of` para não confundir `/trust public` com amigo e exibindo `[Admin]` à parte no modo `ignoreclaims`), `inspect_claim_fields`, `particles_for_rel`, `format_claim_bar`, `spawn_rect_particles` (parede de 3 blocos `Y-1..=Y+1` na altura do jogador: `count = 3` nos cantos e `count = 2` nas bordas, 1 pacote/ponto, recorte `PARTICLE_RENDER_DIST = 32`), `show_with_budget`, `show`, `on_tick`.
+- `plugins/claims/src/plugin/visual.rs` — `Relation` (`Mine`, `Clan`, `Trusted`, `Other`, usando `direct_level_of` para não confundir `/trust public` com amigo e exibindo `[Admin]` à parte no modo `ignoreclaims`), `inspect_claim_fields`, `particles_for_rel`, `format_claim_bar`, `spawn_rect_particles` (parede de 3 blocos `Y-1..=Y+1` na altura do jogador: `count = 3` nos cantos e `count = 2` nas bordas, 1 pacote/ponto, recorte `PARTICLE_RENDER_DIST = 32`), `show_with_budget`, `show`, `on_tick`. Linhas de bloco: `BORDER_LINES`, `border_rect` (calcula as posições), `sync_center_marks` (envia só o que mudou), `touch_border` / `resend_border` (a linha volta depois de um clique).
 - `plugins/claims/src/plugin/commands.rs` — `run`, `Cmd` e `register` (árvore Brigadier com `CommandNode::literal`).
-- `plugins/claims/src/plugin/events.rs` — `may` (fail-closed), `OnBreak`, `OnPlace`, `OnInteract`, `OnDrop`, `OnInventoryClick`, `OnRespawn`, `OnWorldChange`, `OnHit`, `OnLaunch`, `OnUseEntity`, `OnBreed`, `OnLeave`, `register`.
+- `plugins/claims/src/plugin/events.rs` — `may` (fail-closed), `negar_pacifico`, `pacificos_tick`, `border_blocks_dig`, `OnBreak`, `OnPlace`, `OnInteract`, `OnDrop`, `OnInventoryClick`, `OnRespawn`, `OnWorldChange`, `OnHit`, `OnLaunch`, `OnUseEntity`, `OnFeed`, `OnLeave`, `register`.
 - `server/plugins/data/claims/config.toml` — espelho da configuração do servidor.
 
 ---
@@ -24,8 +26,8 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 
 1. **API de plugins v0.1 (`pumpkin-plugin-api`):** thread única WASM. Nunca usar `.lock()` bloqueante; usar `try_lock()`. Em `may()`, se `try_lock()` retornar `None` (ex.: durante IPC com `clans`), **falhar fechado (`false`)** para não abrir brecha de proteção.
 2. **Patch 17 do Pumpkin (`pumpkin-patch/0017-...`):** partículas que exigem dados extras (`Dust`, `Block`, `Trail`, `BlockMarker`, etc.) são descartadas pelo servidor/derrubam clientes se enviadas sem opções. Usar **exclusivamente** partículas sem opções (`EndRod`, `Glow`, `Heart`, `SoulFireFlame`, `EnchantedHit`, `WaxOn`, `AngryVillager`, `Flame`, `Snowflake`, `Smoke`).
-3. **Bug de `.suggest()` em console TTY:** chamar `.suggest(...)` em nós de comando faz o Pumpkin 0.2.2 entrar em pânico na thread readline do console. Usar apenas nós estáticos `CommandNode::literal(...)` + argumentos nomeados (`<raio>`, `<jogador>`).
-4. **Pacotes visuais por jogador:** `p.spawn_particles(...)` é sempre individual por `Player`, nunca global no `World`. Não há blocos falsos (`send_block_change`) nem `get_top_block_y` no radar.
+3. **Bug de `.suggest()` em console TTY:** chamar `.suggest(...)` em nós de comando faz o Pumpkin 0.2.2 entrar em pânico na thread readline do console. Usar apenas nós estáticos `CommandNode::literal(...)` + argumentos nomeados (`<tamanho>`, `<jogador>`).
+4. **Pacotes visuais por jogador:** `p.spawn_particles(...)` é sempre individual por `Player`, nunca global no `World`. Os blocos das linhas (`send_block_change`) também são só de quem olha: o mundo não muda. O cliente descarta os que caem em chunk que ele ainda não tem, por isso tudo é reenviado 2 s depois de entrar ou teleportar (`Session::resend_at`), e limpo em `on_unload`.
 
 ---
 
@@ -63,6 +65,7 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
   - Parede *outlined* de 3 blocos (`Y-1..=Y+1`) na altura do jogador com **1 pacote por ponto** (`count = 3` nos cantos, `count = 2` nas bordas), sem chamadas de `get_top_block_y` quando `center_markers = false`.
   - `center_markers = false` (padrão): pula completamente `cached_top_y`, `world.get_block` e `sync_center_marks` (custo zero). Quando ativado (`true`), usa concreto colorido e guarda anti-desync (`reset_center_at` + `suppressed_centers`).
   - Action bar (`send_hud` e enter/leave): só envia e atualiza `last_claim` se `now >= last_deny_at + 2`.
+  - Linhas de bloco (`border_blocks = true`): nenhuma partícula. Terreno atual e prévia do `/claim max` até `(view_distance - 1) * 16` blocos (máximo 128), vizinhos até 32, com teto de `MAX_BORDER_BLOCKS = 2048`. A altura do chão fica em cache por 10 a 25 s (`border_y_cache`, vencimento espalhado para não recalcular tudo no mesmo tick). Só mudanças são enviadas. Um desenho acima de 15 ms aparece no log com `RUST_LOG=debug`.
 - **Comandos e cliques:**
   - Cooldown global de **200 ms** por jogador (`session.last_click_ms`) em `OnInteract` para pá/graveto.
   - `/claim max`: cooldown de **5 s** por jogador (`session.last_max_at`), limitado a **3 terrenos** (incluindo o vizinho que limita `blocking_claim` se estiver fora de `view_radius`) e orçamento compartilhado de `max_particles` via `show_with_budget` + `claim_budget_share`.

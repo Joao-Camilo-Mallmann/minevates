@@ -1,10 +1,10 @@
 command /terrenos:
 	trigger:
 		send "&b&lTerrenos do Minevates"
-		send "&f1. &7Pegue as ferramentas: &b/kit terreno &7(pa de ouro e graveto)"
-		send "&f2. &7Jeito rapido: no meio da base, use &b/claim &7(protege 5 blocos em volta)"
-		send "&7   ou &b/claim <raio> &7para escolher o tamanho. Exemplo: &b/claim 10"
-		send "&f3. &7Jeito livre: clique direito com a pa de ouro num canto e depois no canto oposto"
+		send "&f1. &7Pegue a pa de terreno: &b/claim pa &7(o graveto vem no &b/kit terreno&7)"
+		send "&f2. &7Jeito rapido: no meio da base, use &b/claim max &7(mostra o maior que cabe e voce confirma)"
+		send "&7   ou escolha o tamanho: &b/claim criar 20 &7faz 20x20. Todos os comandos: &b/claim"
+		send "&f3. &7Jeito livre: clique direito com a pa de terreno num canto e depois no canto oposto"
 		send "&7   Para aumentar, clique com a pa num canto do terreno e depois onde ele deve ficar"
 		send "&f4. &7Graveto: clique direito para ver de quem e o terreno"
 		send "&f5. &7Amigos: &b/trust <nick> &7deixa construir, &b/containertrust <nick> &7so mexer em baus"

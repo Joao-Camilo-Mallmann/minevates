@@ -132,6 +132,7 @@ details.log li b{color:var(--ink)}
       <div class="cta">
         <a class="btn main" id="btn-whats" href="#">Entrar no grupo do WhatsApp</a>
         <a class="btn" id="btn-discord" href="#">Discord</a>
+        <a class="btn" href="https://github.com/mateusrovedaa/minevates" rel="noopener">GitHub</a>
       </div>
       <div class="logos">
         <a href="https://dati.dev.br" aria-label="DATI"><img class="dati" src="/minevates/dati-logo.svg" alt="DATI" width="52" height="52"></a>
@@ -214,21 +215,36 @@ details.log li b{color:var(--ink)}
     <div>
       <p>Dentro do seu terreno só você constrói, quebra e abre baús, e seus animais ficam protegidos. Não tem PvP, e explosões, fogo, água, lava e pistões vindos de fora não entram. Monstros continuam nascendo, então ilumine a base. Terreno só pode ser criado no mundo normal (Overworld).</p>
       <h3>Jeito rápido</h3>
-      <p>Pare no meio da sua base e digite <code>/claim</code>: protege 11×11 blocos em volta de você. Para uma área maior, informe o raio: <code>/claim 10</code> protege 21×21.</p>
-      <h3>Com a pá de ouro</h3>
-      <p>Pegue as ferramentas com <code>/kit terreno</code> (uma vez por hora). Clique com o botão direito num canto da área e depois no canto oposto. Para aumentar, clique exatamente no bloco do canto do seu terreno e depois no novo lugar. O terreno precisa ter pelo menos 5 blocos de lado e 100 de área. O graveto (botão direito) mostra de quem é um terreno.</p>
+      <p>Pare no meio da sua base e digite <code>/claim max</code>: o jogo mostra no chão o maior terreno que cabe ali, e você confirma. Para escolher o tamanho, use <code>/claim criar 21</code>, que protege 21×21. Só <code>/claim</code> abre o menu com todos os comandos.</p>
+      <h3>Com a pá de terreno</h3>
+      <p>Pegue a pá com <code>/claim pa</code>. Clique com o botão direito num canto da área e depois no canto oposto. Para aumentar, clique exatamente no bloco do canto do seu terreno e depois no novo lugar. O terreno precisa ter pelo menos 5 blocos de lado e 100 de área. O graveto do <code>/kit terreno</code> (botão direito) mostra de quem é um terreno.</p>
+      <h3>Ver os terrenos</h3>
+      <p>Com a pá na mão, ou depois de <code>/claim ver</code>, aparecem linhas no chão que só você vê. Linha inteira é sua, tracejada é do seu clan, pontilhada é de amigo e zebrada com preto é de outro jogador.</p>
       <h3>Quanto dá para proteger</h3>
       <p>Você começa com 2.500 blocos de área (um quadrado de 50×50) e ganha mais 500 por hora jogada, até 50.000. Ao apagar um terreno, os blocos voltam para você.</p>
     </div>
     <figure class="map" style="margin:0">
-      <svg id="claimsvg" viewBox="0 0 230 230" role="img" aria-label="Mapa visto de cima: o jogador no centro, a área de 11 por 11 do /claim e a área de 21 por 21 do /claim 10"></svg>
+      <svg id="claimsvg" viewBox="0 0 230 230" role="img" aria-label="Mapa visto de cima: o jogador no centro, a área de 11 por 11 do /claim criar e a área de 21 por 21 do /claim criar 21"></svg>
       <figcaption class="legend">
         <span><i style="background:#EEF3FF"></i>Você</span>
-        <span><i style="background:#2F6BFF"></i><code>/claim</code> 11×11</span>
-        <span><i style="background:#1B3F9E"></i><code>/claim 10</code> 21×21</span>
+        <span><i style="background:#2F6BFF"></i><code>/claim criar</code> 11×11</span>
+        <span><i style="background:#1B3F9E"></i><code>/claim criar 21</code> 21×21</span>
       </figcaption>
     </figure>
   </div>
+  <h3 style="margin-top:32px">Os comandos mudaram</h3>
+  <p>Agora tudo começa com <code>/claim</code>, e digitar só <code>/claim</code> abre um menu clicável. Os comandos antigos da tabela mais abaixo, como <code>/trust</code> e <code>/abandonclaim</code>, continuam funcionando.</p>
+  <table class="cmds"><tbody>
+    <tr><td><code>/claim</code></td><td>Abre o menu. <b>Antes, criava um terreno na hora.</b></td></tr>
+    <tr><td><code>/claim criar 20</code></td><td>Cria um terreno de 20×20 em volta de você. <b>Antes, <code>/claim 10</code> usava o raio e fazia 21×21; agora o número é o tamanho.</b></td></tr>
+    <tr><td><code>/claim max</code></td><td>Mostra no chão o maior terreno que cabe, com o custo. <code>/claim confirmar</code> cria, e <code>/claim cancelar</code> desiste.</td></tr>
+    <tr><td><code>/claim pa</code></td><td>Entrega a pá de terreno, para marcar os cantos na mão.</td></tr>
+    <tr><td><code>/claim ver</code></td><td>Liga ou desliga as linhas dos terrenos no chão.</td></tr>
+    <tr><td><code>/claim info</code></td><td>Mostra de quem é o terreno e quem pode mexer.</td></tr>
+    <tr><td><code>/claim lista</code></td><td>Lista seus terrenos e os blocos que sobram.</td></tr>
+    <tr><td><code>/claim amigo &lt;nick&gt;</code></td><td>Deixa alguém construir. <code>/claim remover &lt;nick&gt;</code> tira a permissão.</td></tr>
+    <tr><td><code>/claim apagar</code></td><td>Apaga o terreno onde você está, depois de perguntar.</td></tr>
+  </tbody></table>
   <h3 style="margin-top:32px">Liberar o terreno para amigos</h3>
   <p>O dono libera quem quiser, pisando dentro do terreno: cada comando vale só para o terreno onde você está. Tem mais de um? Repita em cada. Entrar num clan não dá acesso sozinho: o dono libera o clan todo com <code>/trust clan</code>.</p>
   <table class="cmds"><tbody>
@@ -263,7 +279,8 @@ details.log li b{color:var(--ink)}
       </tbody></table>
       <h3 style="margin-top:20px">Membro</h3>
       <table class="cmds"><tbody>
-        <tr><td><code>/cc &lt;mensagem&gt;</code></td><td>Chat só do clan (também <code>/clan c</code>).</td></tr>
+        <tr><td><code>/cc &lt;mensagem&gt;</code></td><td>Envia uma mensagem só para o clan (também <code>/clan c</code>).</td></tr>
+        <tr><td><code>/cc</code></td><td>Passa a falar no chat do clan até você trocar de canal ou sair do servidor.</td></tr>
         <tr><td><code>/clan home</code></td><td>Vai para a base do clan após 3 segundos parado.</td></tr>
         <tr><td><code>/clan caixa</code></td><td>Mostra o caixa do clan. <code>/clan caixa depositar &lt;valor&gt;</code> põe dinheiro nele.</td></tr>
         <tr><td><code>/clan leave</code></td><td>Sai do clan. O líder precisa antes passar a liderança ou desfazer o clan.</td></tr>
@@ -284,6 +301,7 @@ details.log li b{color:var(--ink)}
         <tr><td><code>/clan leader &lt;nick&gt;</code></td><td>Passa a liderança; você vira oficial.</td></tr>
         <tr><td><code>/clan ff on|off</code></td><td>Liga ou desliga dano entre membros (vem desligado).</td></tr>
         <tr><td><code>/clan pvp ligado|livre|desligado</code></td><td>PvP dos membros. <code>livre</code>: cada um escolhe com <code>/pvp</code>. Ligar é na hora e de graça; sair do <code>ligado</code> só 3 dias depois da última mudança e custa pilas do caixa.</td></tr>
+        <tr><td><code>/clan pacifico</code></td><td>Explica o clan pacífico; <code>/clan pacifico confirmar</code> liga. O clan abre mão de competir: PvP de todos travado em desligado e fora da guerra de clans. Em troca, nos terrenos dos membros e até 16 blocos em volta, quem é de fora não quebra, não coloca, não usa balde nem fere animais; quem chega vê o aviso, e um holograma fica na casa do clan. Desfazer só 7 dias depois. Sem custo.</td></tr>
         <tr><td><code>/clan caixa sacar &lt;valor&gt;</code></td><td>Tira dinheiro do caixa.</td></tr>
         <tr><td><code>/clan disband confirm</code></td><td>Desfaz o clan.</td></tr>
       </tbody></table>
@@ -300,8 +318,8 @@ details.log li b{color:var(--ink)}
   <div class="grid3">
     <div class="card"><h3>Andar pelo mapa</h3><table class="cmds"><tbody>
       <tr><td><code>/spawn</code></td><td>Volta ao spawn.</td></tr>
-      <tr><td><code>/back</code></td><td>Volta ao lugar anterior ou onde você morreu.</td></tr>
-      <tr><td><code>/rtp</code></td><td>Teleporte aleatório de 200 a 3.000 blocos, só no mundo normal. Uma vez por minuto. Também <code>/wild</code>.</td></tr>
+      <tr><td><code>/back</code></td><td>Volta ao lugar da sua última morte. Custa 30 pilas.</td></tr>
+      <tr><td><code>/rtp</code></td><td>Teleporte aleatório de 200 a 3.000 blocos, só no mundo normal. Uma vez por minuto; 3 grátis por dia, depois 50 pilas cada. Também <code>/wild</code>.</td></tr>
       <tr><td><code>/warp arena</code></td><td>Visita a arena da guerra de clans. <code>/warp</code> lista os lugares.</td></tr>
     </tbody></table></div>
     <div class="card"><h3>Casas</h3><table class="cmds"><tbody>
@@ -323,10 +341,14 @@ details.log li b{color:var(--ink)}
     <div class="card"><h3>Conversa</h3><table class="cmds"><tbody>
       <tr><td><code>/m &lt;nick&gt; &lt;msg&gt;</code></td><td>Mensagem privada (também <code>/pm</code>).</td></tr>
       <tr><td><code>/r &lt;msg&gt;</code></td><td>Responde a última privada.</td></tr>
-      <tr><td><code>/p &lt;msg&gt;</code></td><td>Fala só com quem está a até 100 blocos de você.</td></tr>
       <tr><td><code>/mail send &lt;nick&gt; &lt;msg&gt;</code></td><td>Recado para quem está offline (a pessoa precisa já ter entrado no servidor). Ler: <code>/mail</code>. Apagar: <code>/mail clear</code>.</td></tr>
-      <tr><td><code>/cc &lt;msg&gt;</code></td><td>Chat do clan.</td></tr>
     </tbody></table></div>
+    <div class="card"><h3>Canais de chat</h3><table class="cmds"><tbody>
+      <tr><td><code>/g</code></td><td><b style="color:#55ff55">[G] Global</b>: todo mundo no servidor.</td></tr>
+      <tr><td><code>/p</code></td><td><b style="color:#ffff55">[P] Perto</b>: quem está no mesmo mundo, a até 100 blocos. É o canal de quem entra.</td></tr>
+      <tr><td><code>/cc</code></td><td><b style="color:#55ffff">[C] Clan</b>: só o seu clan, a qualquer distância.</td></tr>
+      <tr><td><code>/chats</code></td><td>Explica os canais e mostra o seu.</td></tr>
+    </tbody></table><p style="margin-top:10px;color:var(--soft);font-size:14px">O comando sozinho troca o canal em que você fala, até sair do servidor. Com mensagem, como <code>/g alguém vende ferro?</code>, envia só aquela. Você recebe os três, seja qual for o seu.</p></div>
     <div class="card"><h3>Ajuda</h3><table class="cmds"><tbody>
       <tr><td><code>/tutorial</code></td><td>Guia de entrada.</td></tr>
       <tr><td><code>/clantutorial</code></td><td>Guia de clans.</td></tr>
@@ -391,7 +413,7 @@ details.log li b{color:var(--ink)}
     <div class="card"><h3>Relâmpago automático</h3>
       <p>Sorteados de tempos em tempos, quando há gente suficiente online. Duram poucos minutos e pagam pilas aos primeiros colocados.</p>
       <ul class="rules" style="padding-left:1.2em">
-        <li><b>Corrida do chat</b>: aparece uma palavra embaralhada, uma conta ou uma pergunta. O primeiro a acertar no chat ganha.</li>
+        <li><b>Corrida do chat</b>: aparece uma palavra embaralhada, uma conta ou uma pergunta. O primeiro a acertar no chat ganha. Digite a resposta direto, em qualquer canal: com <code>/g</code> ou outro comando ela não conta.</li>
         <li><b>Febre do minério</b>: quem quebrar mais do minério sorteado em 10 minutos ganha.</li>
         <li><b>Drop em dobro</b>: por 10 minutos, os minérios dão um item a mais para todo mundo.</li>
       </ul>
@@ -419,7 +441,70 @@ details.log li b{color:var(--ink)}
   <h2>Novidades</h2>
   <p>O que mudou no servidor, da atualização mais recente para a mais antiga. Clique para abrir. Os avisos saem também no canal de changelog do Discord. O número ao lado de um item (como <a href="https://github.com/mateusrovedaa/minevates/issues/44">#44</a>) leva à issue do GitHub onde ele foi pedido e discutido.</p>
 
-  <details class="log" open><summary>15/12, tarde: queda ao voltar e dupe na mesa <span>atualização com reinício</span></summary><div>
+  <details class="log" open><summary>Próxima atualização <span>atualização com reinício</span></summary><div>
+    <h4>Terrenos (<a href="https://github.com/mateusrovedaa/minevates/issues/73">#73</a>, feito pelo João Camilo)</h4>
+    <ul>
+      <li>Dá para ver os terrenos no chão, com a pá de terreno (<code>/claim pa</code>) ou com <code>/claim ver</code>. Cada tipo tem um desenho: linha inteira é sua, tracejada é do clan, pontilhada é de amigo e zebrada é de outro jogador. Assim, dá para reconhecer sem depender da cor.</li>
+      <li><code>/claim max</code> mostra o maior terreno que cabe onde você está e quanto custa. Ele só é criado quando você confirma.</li>
+      <li><b>Mudou:</b> <code>/claim</code> sozinho agora abre um menu. Para criar, use <code>/claim criar</code>. O número é o tamanho, não mais o raio: <code>/claim criar 20</code> faz 20×20.</li>
+    </ul>
+  </div></details>
+
+  <details class="log" open><summary>16/12 <span>atualização com reinício</span></summary><div>
+    <h4>Correções</h4>
+    <ul>
+      <li>Pular na plantação de outro jogador não estraga mais a terra arada: dentro de terrenos e no território de um clan pacífico, pisar vale como quebrar bloco e é bloqueado (<a href="https://github.com/mateusrovedaa/minevates/issues/103">#103</a>).</li>
+    </ul>
+  </div></details>
+
+  <details class="log" open><summary>16/12, tarde: clan pacífico e canais de chat <span>atualização com reinício</span></summary><div>
+    <h4>Clan pacífico (<a href="https://github.com/mateusrovedaa/minevates/issues/103">#103</a>)</h4>
+    <ul>
+      <li>O líder pode tornar o clan pacífico com <b>/clan pacifico</b> (o comando explica tudo; <b>/clan pacifico confirmar</b> liga). É de graça e só dá para desfazer 7 dias depois.</li>
+      <li>O clan abre mão de competir: o PvP de todos fica desligado e o clan não entra na guerra de clans.</li>
+      <li>Em troca, nos terrenos dos membros e até 16 blocos em volta, quem é de fora não quebra, não coloca blocos, não usa balde e não fere animais. Quem chega vê o aviso, e um holograma fica na casa do clan. Tentativas de griefing avisam a staff.</li>
+    </ul>
+    <h4>Chat (<a href="https://github.com/mateusrovedaa/minevates/issues/60">#60</a>, feito pelo Rafael)</h4>
+    <ul>
+      <li>O chat agora tem três canais: <b>[G]</b> Global, <b>[P]</b> Perto (até 100 blocos) e <b>[C]</b> Clan. Você recebe os três.</li>
+      <li><b>Quem entra fala no Perto.</b> Para falar com todo mundo, use <code>/g &lt;mensagem&gt;</code>. O jogo lembra disso nas suas 3 primeiras mensagens.</li>
+      <li><code>/g</code>, <code>/p</code> e <code>/cc</code> sem mensagem trocam o canal em que você fala, até sair do servidor. <code>/chats</code> explica tudo no jogo.</li>
+      <li>Quem está silenciado também não fala no chat do clan.</li>
+    </ul>
+    <h4>Mudanças</h4>
+    <ul>
+      <li><b>/back</b> agora só leva ao lugar da sua última morte e custa 30 pilas. <b>/rtp</b> tem 3 usos grátis por dia; depois, cada um custa 50 pilas.</li>
+    </ul>
+    <h4>Correções</h4>
+    <ul>
+      <li>Dia e chuva iguais para todos: quem voltava do Nether ou do End, ou renascia, podia ver dia enquanto o servidor estava de noite e chovendo.</li>
+      <li>A tag do clan e o símbolo de PvP (⚔ ou ☮) aparecem certos para quem está no Nether ou no End. Antes, um clan que desligava o PvP continuava com a espada para quem estava em outro mundo.</li>
+    </ul>
+  </div></details>
+
+  <details class="log"><summary>16/12 <span>atualização com reinício</span></summary><div>
+    <h4>Correções</h4>
+    <ul>
+      <li>A pesca voltou a funcionar: a boia fica na superfície da água em vez de afundar, o peixe se aproxima e morde, e puxar na hora traz o peixe (<a href="https://github.com/mateusrovedaa/minevates/issues/91">#91</a>, avisado pelo Gustavo).</li>
+    </ul>
+  </div></details>
+
+  <details class="log"><summary>16/12: menos lag, farm de ferro de volta e mobs perto da base <span>atualização com reinício</span></summary><div>
+    <h4>Melhorias</h4>
+    <ul>
+      <li>Bem menos lag perto das farms: o servidor travava por até 11 segundos quando alguém abria um portão em cima da farm de ferro, e os aldeões dela pesavam mais que todo o resto. Com gente na base, cada tick do servidor caiu de 33 ms para cerca de 9 ms (<a href="https://github.com/mateusrovedaa/minevates/issues/81">#81</a>).</li>
+      <li>Monstros voltam a nascer perto de quem está jogando: as cavernas escuras muito abaixo da base enchiam o limite de monstros. Agora monstro a mais de 64 blocos acima ou abaixo do jogador mais perto não nasce nem fica, e a vaga vai para perto de você (<a href="https://github.com/mateusrovedaa/minevates/issues/81">#81</a>).</li>
+      <li>Itens iguais no chão viram um item só, com a quantidade em cima (como "x300"). Pegar continua igual, e as farms que derrubam muito item pesam bem menos (<a href="https://github.com/mateusrovedaa/minevates/issues/83">#83</a>, feito pelo Gui).</li>
+    </ul>
+    <h4>Correções</h4>
+    <ul>
+      <li>A farm de ferro voltou a dar golem: depois de um reinício, a cama do aldeão que estava dormindo ficava "ocupada" para sempre, e nenhum aldeão conseguia dormir nela de novo. As camas da farm foram liberadas e isso não acontece mais (<a href="https://github.com/mateusrovedaa/minevates/pull/92">#92</a>).</li>
+      <li>Iron golem nasce em farm com piso de água corrente, como no jogo oficial (<a href="https://github.com/mateusrovedaa/minevates/issues/88">#88</a>, corrigido pelo Gui).</li>
+      <li>Aldeões voltam a repor as trocas depois que a chunk deles descarrega e volta, e depois de um reinício (<a href="https://github.com/mateusrovedaa/minevates/issues/85">#85</a>, corrigido pelo Gui).</li>
+    </ul>
+  </div></details>
+
+  <details class="log"><summary>15/12, tarde: queda ao voltar e dupe na mesa <span>atualização com reinício</span></summary><div>
     <h4>Correções</h4>
     <ul>
       <li>Quem sai e volta durante um evento relâmpago não cai mais com "Packet handling error" (<a href="https://github.com/mateusrovedaa/minevates/issues/58">#58</a>).</li>
@@ -543,7 +628,10 @@ details.log li b{color:var(--ink)}
 <section class="band alt" id="apoio"><div class="wrap">
   <h2>Quem faz acontecer</h2>
   <div class="card apoio">
+    <div>
     <p>O Minevates é um projeto do <a href="https://dati.dev.br">DATI</a> (Diretório Acadêmico de Tecnologia da Informação), feito por diversão e sem ligação oficial com a universidade. O servidor roda na infraestrutura da <a href="https://endhosting.com.br">End Hosting</a>, empresa de hospedagem de servidores de Minecraft que apoia o projeto. O professor Mateus Roveda ajuda na configuração e manutenção do servidor.</p>
+    <p>O código do servidor é aberto, no <a href="https://github.com/mateusrovedaa/minevates" rel="noopener">GitHub</a>: lá dá para reportar bugs, sugerir ideias nas issues e mandar correções. Várias das novidades vieram de alunos.</p>
+    </div>
     <div class="apoio-logos"><a href="https://dati.dev.br" aria-label="DATI"><img src="/minevates/dati-logo.svg" alt="DATI" width="110" height="110" style="width:110px"></a><a href="https://endhosting.com.br" rel="noopener"><img src="/minevates/end-hosting.png" alt="End Hosting" width="280" height="108"></a></div>
   </div>
 </div></section>
@@ -551,7 +639,7 @@ details.log li b{color:var(--ink)}
 <footer class="band"><div class="wrap">
   <img src="/minevates/icone.png" alt="" width="36" height="36">
   <span>Minevates · Minecraft Java 26.3 · backup diário às 4h</span>
-  <span><a id="foot-whats" href="#">Grupo do WhatsApp</a> · <a id="foot-discord" href="#">Discord</a> · <a href="https://dati.dev.br">dati.dev.br</a></span>
+  <span><a id="foot-whats" href="#">Grupo do WhatsApp</a> · <a id="foot-discord" href="#">Discord</a> · <a href="https://github.com/mateusrovedaa/minevates" rel="noopener">GitHub</a> · <a href="https://dati.dev.br">dati.dev.br</a></span>
 </div></footer>
 
 <script src="/minevates/guia.js?v=2"></script>

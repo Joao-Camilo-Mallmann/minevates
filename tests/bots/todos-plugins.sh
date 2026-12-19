@@ -6,7 +6,7 @@ source "$(dirname "$0")/lib.sh"
 servidor basics blocklog claims clans eventos graves login oldpvp perms regions rewards scripts skins
 sleep 2
 confere "os 13 plugins carregam" test "$(grep -c "Loaded [a-z]* (0" server.log)" -eq 13
-bot Alice "wait 4; cmd register senha123 senha123; wait 2; chat ola de alice; wait 1; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 6; cmd claim; wait 2; cmd trust clan; wait 2; cmd balance; wait 2; cmd p perto de voce; wait 2; cmd clantutorial; wait 3; cmd evento; wait 30; quit"
+bot Alice "wait 4; cmd register senha123 senha123; wait 2; chat ola de alice; wait 1; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 6; cmd claim criar; wait 2; cmd trust clan; wait 2; cmd balance; wait 2; cmd p perto de voce; wait 2; cmd clantutorial; wait 3; cmd evento; wait 30; quit"
 c "op Alice"; c "tp Alice 1000.5 120 1000.5"; c "give Alice minecraft:golden_shovel 1"; sleep 1
 c "fill 990 119 990 1020 119 1020 minecraft:stone"; c "fill 990 120 990 1020 125 1020 minecraft:air"
 sleep 2
@@ -27,7 +27,7 @@ confere "clans: cria o clan" grep -q "Clan \[MVT\] criado" "$A"
 confere "clans: convite chega" grep -q "te convidou para o clan \[MVT\]" "$B"
 confere "clans: entra no clan" grep -q "Bob entrou no clan" "$A"
 confere "clans: chat com a tag do clan" grep -q "\[MVT\] Bob: bob fala" "$E"
-confere "basics: chat de perto" grep -q "\[Perto\].*perto de voce" "$B"
+confere "basics: chat de perto" grep -q "\[P\].*perto de voce" "$B"
 confere "basics: /tpa" grep -q "Pedido enviado para Alice" "$B"
 confere "basics: /balance responde" grep -qi "saldo\|pilas" "$A"
 confere "scripts: /clantutorial" grep -q "trust clan" <(grep -A40 "cmd clantutorial\|Clans" "$A")

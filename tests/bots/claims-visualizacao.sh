@@ -15,10 +15,10 @@ c "adjustclaimblocks Eve 10000"
 MCBOT_META=1 bot Alice "wait 4; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 4; cmd claim 11; wait 8; cmd claim 11; wait 16; cmd claim ver; wait 4; counts; cmd claim ver; wait 3; counts; slot 0; cmd claim pa; wait 2; drop; wait 2; counts; wait 2; quit"
 c "op Alice"; c "tp Alice 0.5 120 -20.5"; c "gamemode creative Alice"
 
-bot Bob "wait 10; cmd clan join MVT; wait 2; cmd claim 11; wait 8; cmd claim 11; wait 12; dig 0 119 -20; wait 25; quit"
+bot Bob "wait 10; cmd clan join MVT; wait 2; cmd claim 11; wait 8; cmd claim 11; wait 32; dig 0 119 -20; wait 30; quit"
 c "op Bob"; c "tp Bob 20.5 120 0.5"; c "gamemode creative Bob"
 
-bot Eve "wait 10; cmd claim 11; wait 8; cmd claim 11; wait 35; quit"
+bot Eve "wait 10; cmd claim 11; wait 8; cmd claim 11; wait 30; cmd claim; wait 1; cmd claim max; wait 2; cmd claim confirmar; wait 25; quit"
 c "op Eve"; c "tp Eve 40.5 120 0.5"; c "gamemode creative Eve"
 
 # Segunda leva de terrenos (2o terreno de cada bot) apos 15 s
@@ -33,11 +33,17 @@ c "tp Alice 20.5 120 0.5"; sleep 2
 c "tp Alice 40.5 120 0.5"; sleep 2
 c "tp Alice 0.5 120 -20.5"
 
-# Antes do dig do Bob (~32s do roteiro), posiciona Bob a 2 blocos da divisa do terreno da Alice
+# Antes do dig do Bob (~52s do roteiro), posiciona Bob a 2 blocos da divisa do terreno da Alice
 sleep 2
 c "tp Bob 0.5 120 -18.5"
+c "tp Eve 0.5 120 20.5"   # area livre, para o /claim max
 
-sleep 26
+# O bloco so pode ser conferido com o Bob ainda ali: sem jogador perto o chunk descarrega
+for _ in $(seq 40); do grep -q "^DUG 0 119 -20" "$W/Bob.log" && break; sleep 1; done
+sleep 1
+confere "Bob do cla nao quebra no terreno da Alice sem /trust clan (ao alcance)" bloco "0 119 -20" minecraft:stone
+confere "Bob foi avisado de quem e o terreno" grep -q "^BAR .*pertence a Alice" "$W/Bob.log"
+sleep 5
 
 confere "action bar mostra cla MVT e dono Bob" grep -qE "\[Cla .*MVT.*\]" "$W/Alice.log"
 confere "action bar mostra Outro e dona Eve" grep -qE "\[Outro\].*Eve" "$W/Alice.log"
@@ -45,7 +51,9 @@ confere "comando /claim ver liga e desliga" grep -q "Linhas dos terrenos ligadas
 confere "comando /claim ver desliga" grep -q "Linhas dos terrenos desligadas" "$W/Alice.log"
 confere "linhas de vidro enviadas com /claim ver ligado" grep -qE "COUNTS .*block_update=[1-9]" "$W/Alice.log"
 confere "sem particulas: a borda e so de blocos" bash -c '! grep "COUNTS " "$1" | grep -q "particles="' _ "$W/Alice.log"
-confere "Bob do cla nao quebra no terreno da Alice sem /trust clan (ao alcance)" bloco "0 119 -20" minecraft:stone
+confere "/claim sozinho mostra o menu" grep -q "Terrenos - voce tem" "$W/Eve.log"
+confere "/claim max mostra o maior terreno" grep -q "Maior terreno aqui" "$W/Eve.log"
+confere "/claim confirmar cria o terreno da previa" grep -q "Terreno criado" "$W/Eve.log"
 confere "Pa de Terreno entregue por /claim pa" grep -q "Pa de Terreno" "$W/Alice.log"
 confere "Pa de Terreno bloqueada para drop" grep -q "nao pode ser dropada" "$W/Alice.log"
 fim

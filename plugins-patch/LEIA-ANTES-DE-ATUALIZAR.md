@@ -117,9 +117,20 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   em combate. Depois do nome (tab e acima da cabeça) aparece ⚔ vermelho (ligado)
   ou ☮ verde (desligado): todo jogador entra num time do placar (`sem`, `sem_p`,
   `cla_<tag>`, `cla_<tag>_p`, `adm…`). Poção arremessada e lobo ainda passam.
-- `basics`: `/p <mensagem>` (ou `/perto`) fala só com quem está no mesmo mundo a até
-  `local-chat-radius` blocos (padrão 100), marcado `[Perto]`; não vai para o Discord e o
-  blocklog guarda como `[perto]`. O chat normal continua global. (`/s` é do `/tphere`.)
+- `basics` e `clans`: três canais de chat (issue #60), com marca e cor próprias: `[G]` Global
+  (`/g`, `/global`), `[P]` Perto (`/p`, `/perto`; mesmo mundo, até `local-chat-radius` blocos,
+  padrão 100) e `[C]` Clan (`/cc`). O comando sozinho troca o canal em que o jogador fala, até
+  ele sair; com mensagem, envia só aquela. `/chats` explica os canais. Todos recebem os três.
+  Nas 3 primeiras mensagens no Perto depois de entrar, quem não escolheu canal é avisado de que
+  está no Perto e do `/g`; quando ninguém ouve, o aviso sai sempre.
+  `default-channel` no `config.toml` do `basics` é o canal de quem entra: `"perto"` (o nosso) ou
+  `"global"`; vazio (o padrão) deixa o chat normal global e sem `[G]`, como antes.
+  O `/cc` saiu do `clans` e é do `basics`, que pede ao `clans` a linha pronta e os membros
+  (`kind: "chat"`). Por isso `/mute`, `/mutechat`, `/ignore` e o filtro agora valem também no chat do clan.
+  Ele continua pedindo a permissão `clans:use`.
+  O `/clan c` vira `/cc` antes de rodar. Só o `[G]` vai para o Discord; o blocklog guarda os outros como `[perto]` e `[clan TAG]`.
+  `livres`, da arena, libera os canais durante a guerra. (`/s` é do `/tphere`.)
+  Teste: `tests/bots/canais-chat.sh`.
 - `clans`: fora de guerra a arena é aberta para visita; durante a guerra, quem não luta
   recebe um aviso e um `/spawn` a cada 10 s (antes, a cada segundo, sempre, o que dava
   flood porque o `/spawn` espera 3 s parado).
@@ -154,29 +165,36 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   (`discord-webhook`), só no painel: é segredo. Precisa de `fs.read.data`,
   `fs.write.data`, `http.outbound` e `network.dns` no `pumpkin.toml`. Instalado
   em 11/12/2026 com `relampago-ligado = false` (só testes).
-- `claims`: visualização aprimorada de terrenos e ferramenta exclusiva. A pá de
-  ouro de terreno (`/claim pa`, mão principal vazia, indestrutível, cooldown de
-  5 min, bloqueada para quebra, dano, drop — inclusive via Q no inventário e
-  grade 2×2 —, removida na morte sem `keepInventory`, e bloqueada para
-  armazenamento/derretimento em baús/fornalhas; controlada por
-  `exclusive-tool = true`) ativa a visualização por proximidade
-  (`adjacent-margin = 4` buscado pelas faixas de chunks da borda do terreno
-  atual e `view-radius = 16` em área livre), também ativável via `/claim ver`.
-  Mostra apenas o terreno atual e vizinhos adjacentes com parede *outlined* de 3
-  blocos na altura do jogador (`Y-1..=Y+1`, 1 pacote por ponto com `count = 3`
-  nos cantos e `count = 2` nas bordas, recorte de partículas em 32 blocos;
-  marcador central opcional em concreto colorido via `center-markers = false`)
-  e emissão fatiada por coordenada do mundo a cada 0,5 s (`refresh-seconds = 1`,
-  `max-particles = 100`, `outline-step = 4` com espaçamento adaptativo).
-  Acessível a daltônicos: formas e cores únicas por relação (`EndRod`/`Glow`
-  para seu; `Heart`/`SoulFireFlame` para mesmo clã; `EnchantedHit`/`WaxOn` para
-  amigo; `AngryVillager`/`Flame` para outro jogador; `EndRod`/`Snowflake` para
-  prévia válida e `AngryVillager`/`Smoke` para inválida), além de rótulo, dono e
-  tag do clã na barra de ação (`/trust public` aparece como `[Outro] ... (acesso)`
-  e `ignoreclaims` mostra `[Admin]` sem ocultar o dono real). O graveto continua
-  inspecionando no clique. Mostra prévia ao vivo em partículas ao demarcar ou
-  redimensionar, `/claim cancelar`, `/claim max` (cooldown de 5 s, destacando
-  também o vizinho que limita) e autocomplete nativo (Tab).
+  Clan pacífico (issue #103): `/clan pacifico confirmar`, só o líder, de graça;
+  trava o PvP em desligado, tira o clan da guerra (a taxa volta ao caixa) e só
+  pode ser desfeito `pacifico-dias` (7) depois. O `claims` pergunta ao `clans`
+  quais clans são pacíficos a cada 10 s e protege os terrenos dos membros e
+  `pacifico-faixa` (16) blocos em volta contra quem é de fora (quebrar, colocar,
+  balde, ferir animais, explosões), com aviso ao entrar e alerta para a staff
+  (no jogo, para quem tem `claims:admin`, e no canal da administração pelo
+  `eventos`). O holograma fica 2 blocos acima da casa do clan, feito pelo
+  `basics` quando alguém passa a até 128 blocos (pedido `holo` por IPC). Pisar na plantação
+  também é bloqueado, mas precisa do Pumpkin com o patch 0054.
+- `claims` (issue #73): terrenos visíveis e comandos mais claros. O `plugin.rs` foi
+  dividido em `plugin/{mod,commands,events,tool,visual}.rs`.
+  - Linhas no chão (`border-blocks = true`): blocos que só quem olha vê
+    (`send_block_change`), vidro com uma lanterna do mar embaixo e concreto nos
+    cantos. O bloco real não muda, e não quebra enquanto a linha aparece. Um desenho
+    por relação, para não depender da cor: inteira (seu), tracejada (clan),
+    pontilhada (amigo), zebrada com preto (outro). Aparecem com a pá na mão, com
+    `/claim ver` ou sempre (`border-always = false`). O terreno atual sai inteiro,
+    até onde há chunks carregados; os vizinhos, até 32 blocos. Com
+    `border-blocks = false`, as bordas são de partículas (`outline-step`,
+    `max-particles`, `refresh-seconds`).
+  - Pá de Terreno (`/claim pa`, `exclusive-tool = true`): indestrutível, não quebra
+    blocos, não dá dano, não pode ser dropada nem guardada em baú ou fornalha, e
+    some na morte sem `keepInventory`. A pá de ouro comum deixa de demarcar. O
+    graveto continua mostrando o dono.
+  - `/claim` sozinho mostra o menu (antes criava o terreno); `/claim criar <n>` usa o
+    tamanho (antes `/claim <n>` era o raio); `/claim max` mostra uma prévia e espera
+    `/claim confirmar`; mais `info`, `lista`, `amigo`, `remover`, `apagar`, `ver` e
+    `cancelar`. Os comandos antigos (`/trust`, `/abandonclaim`...) continuam.
+  - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada.
 
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
 não tem cor de tag.
@@ -184,15 +202,15 @@ não tem cor de tag.
 Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 
 - `basics-0.10.1-minevates.wasm`
-  sha256 `746ff44c4721c6e1e8bae64527850983776e38f736dad2cfe53722cf024ca8a3`
+  sha256 `295b08d5a0eedc3d890fc8d5a228a618fa08bb81d16b8625b776fc266e136681`
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `fe26f3898103c955fa710d102a5401a61bc1ed30b4906f032aeba91069fbc74d`
+  sha256 `e71c86007f88a3404b905595919897bc9d2c2d51c4eea123c5891b88801e5cca`
 - `clans-0.10.1-minevates.wasm`
-  sha256 `2924f48818e359c5f86c492d2fe738caebe775915ba8e57a2a5d924731d0eebd`
+  sha256 `c012382e7be1bdb8951d8f3e4eea44bfe927597692c60e8225fd1dcd0b524f3a`
 - `eventos-minevates.wasm`
-  sha256 `88ae669e006d37285b59898213a823d8b825c21e25aaac65ae34b2bbc276a2ad`
+  sha256 `5d7d66be7e51a00c11f9458c76043e1335f0777c3794392b8af90707812a15f9`
 - `graves-0.10.1-minevates.wasm`
   sha256 `1687af84ad9c8c395f298f950b8a5a43beec0f82b4555584754b36364d3f9e8d`
 - `login-0.10.1-minevates.wasm`
@@ -235,7 +253,7 @@ só é ignorado pelo Pumpkin se o nome não terminar em `.wasm`.
    Depois do commit, troque `758fd35` neste texto pelo hash do novo commit
    "vendor".
 
-3. Atualize sempre `basics` e `clans` juntos. O `oldpvp` só depende da API de
+3. Atualize sempre `basics` e `clans` juntos (sem o par, o `/cc` some ou fica com dois donos). O `oldpvp` só depende da API de
    plugins do Pumpkin: recompile se uma versão nova do Pumpkin não carregá-lo.
 4. Se voltar ao `basics` oficial, tire `{clan}` do `chat-format`, senão o
    texto `{clan}` aparece literalmente no chat. Se voltar ao `clans` oficial,

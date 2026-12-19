@@ -8,13 +8,15 @@
 //! mcbot <host:port> <name> "<script>"
 //! script steps separated by `;`:
 //!   wait <seconds>     cmd <command without />     chat <message>
-//!   move <dx> <dy> <dz> (relative walk, one packet)  quit
+//!   move <dx> <dy> <dz> [0] (relative walk, one packet; 0 = in the air)  quit
 //!   dig <x> <y> <z> [seconds]   place <x> <y> <z> [face]   drop   slot <0-8>
 //!   (block coordinates accept `~` and `~N`, relative to the block the bot stands in)
 //!   click <slot> [button] [mode]  (in the window the server opened)   closewin
 //!   button <id>  (press a button of the open window, e.g. an enchanting table offer 0-2)
+//!   trade <i>  (pick villager offer i in the open merchant window; then `click 2 0 1` buys)
 //!   beacon <effect id> [effect id]  (choose the effects in an open beacon; speed is 0)
 //!   useitem [yaw] [pitch]  (right click into the air with the held item; pitch 90 = down)
+//!   fish <n> [seconds] [yaw] [pitch]  (cast a held fishing rod, reel in when it bites: FISHED or NOBITE)
 //!   dialog <id>  (press a dialog button that sends that custom click)   input <flags>  (keys held)
 //!   respawn  (after a death)
 //!   interact <entity id | type=N>   (right click an entity; ids come from the `ENTITY <id>
@@ -233,13 +235,17 @@ struct Pos {
 }
 
 fn play_move(conn: &Arc<Mutex<Conn>>, p: Pos) {
+    play_move_ground(conn, p, true);
+}
+
+fn play_move_ground(conn: &Arc<Mutex<Conn>>, p: Pos, ground: bool) {
     let mut b = Vec::new();
     for v in [p.x, p.y, p.z] {
         b.extend_from_slice(&v.to_be_bytes());
     }
     b.extend_from_slice(&0f32.to_be_bytes());
     b.extend_from_slice(&0f32.to_be_bytes());
-    b.push(0x01); // on ground
+    b.push(u8::from(ground)); // 0x01 = on ground
     let _ = conn.lock().unwrap().send(sb::play::MOVE_PLAYER_POS_ROT.0, &b);
 }
 
@@ -439,7 +445,9 @@ fn main() {
     let counts = Arc::new(Mutex::new(std::collections::BTreeMap::<i32, u64>::new()));
     let moves = Arc::new(Mutex::new(std::collections::BTreeMap::<i32, u64>::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
+    let bite = Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
+        let bite = bite.clone();
         let conn = conn.clone();
         let pos = pos.clone();
         let window = window.clone();
@@ -496,9 +504,16 @@ fn main() {
                     // Movement by entity type: how much the server says about entities that only ride
                     let kind = r.varint().and_then(|eid| kinds.get(&eid).copied()).unwrap_or(-1);
                     *moves.lock().unwrap().entry(kind).or_insert(0) += 1;
-                } else if meta && id == cb::play::SET_ENTITY_DATA.0 {
+                } else if id == cb::play::SET_ENTITY_DATA.0 {
                     let eid = r.varint().unwrap_or(-1);
-                    println!("META {eid} {}", entity_data(&mut r));
+                    let data = entity_data(&mut r);
+                    // A fishing bobber (type 160) whose "biting" flag (index 9) turned on: the `fish` step reels in
+                    if kinds.get(&eid) == Some(&160) && data.split(' ').any(|d| d == "9:true") {
+                        bite.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    if meta {
+                        println!("META {eid} {data}");
+                    }
                 } else if meta && id == cb::play::SET_PASSENGERS.0 {
                     let vehicle = r.varint().unwrap_or(-1);
                     let n = r.varint().unwrap_or(0);
@@ -684,6 +699,15 @@ fn main() {
                     println!("INFOREMOVE {}", r.varint().unwrap_or(0));
                 } else if id == cb::play::RESPAWN.0 {
                     println!("RESPAWN");
+                } else if id == cb::play::GAME_EVENT.0 {
+                    // 1 rain starts, 2 rain stops, 7 rain level, 8 thunder level
+                    let ev = r.take(1).map_or(-1, |b| i32::from(b[0]));
+                    let v = r.take(4).map_or(0.0, |b| f32::from_be_bytes(b.try_into().unwrap_or([0; 4])));
+                    println!("GAMEEVENT {ev} {v}");
+                } else if id == cb::play::SET_TIME.0 {
+                    // game time, then the clock updates (a day clock only comes at a join or a set)
+                    let _ = r.take(8);
+                    println!("TIME clocks={}", r.varint().unwrap_or(-1));
                 } else if id == cb::play::MAP_ITEM_DATA.0 {
                     // map id, scale, locked, optional icons, then the patch: columns, rows, x, z, data
                     let map = r.varint().unwrap_or(-1);
@@ -738,9 +762,10 @@ fn main() {
             "move" => {
                 let d: Vec<f64> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
                 let cur = *pos.lock().unwrap();
-                if let (Some(p), [dx, dy, dz]) = (cur, d.as_slice()) {
+                // move <dx> <dy> <dz> [0]: a trailing 0 moves in the air (the server counts the fall)
+                if let (Some(p), [dx, dy, dz, rest @ ..]) = (cur, d.as_slice()) {
                     let np = Pos { x: p.x + dx, y: p.y + dy, z: p.z + dz };
-                    play_move(&conn, np);
+                    play_move_ground(&conn, np, rest.first() != Some(&0.0));
                     *pos.lock().unwrap() = Some(np);
                 }
             }
@@ -802,6 +827,37 @@ fn main() {
                 let _ = conn.lock().unwrap().send(sb::play::USE_ITEM.0, &b);
                 println!("USEDITEM");
             }
+            "fish" => {
+                // fish <n> [seconds] [yaw] [pitch]: cast, reel in when the bobber bites, n times;
+                // prints FISHED for each bite caught in time, NOBITE when none came in `seconds`
+                let v: Vec<f32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+                let (n, limite) = (v.first().copied().unwrap_or(1.0) as u32, v.get(1).copied().unwrap_or(60.0));
+                let (yaw, pitch) = (v.get(2).copied().unwrap_or(0.0), v.get(3).copied().unwrap_or(30.0));
+                let mut usar = |seq: &mut i32| {
+                    *seq += 1;
+                    let mut b = Vec::new();
+                    put_varint(&mut b, 0);
+                    put_varint(&mut b, *seq);
+                    b.extend_from_slice(&yaw.to_be_bytes());
+                    b.extend_from_slice(&pitch.to_be_bytes());
+                    let _ = conn.lock().unwrap().send(sb::play::USE_ITEM.0, &b);
+                };
+                for _ in 0..n {
+                    bite.store(false, std::sync::atomic::Ordering::Relaxed);
+                    usar(&mut seq);
+                    let inicio = Instant::now();
+                    while !bite.load(std::sync::atomic::Ordering::Relaxed) && inicio.elapsed().as_secs_f32() < limite {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let mordeu = bite.load(std::sync::atomic::Ordering::Relaxed);
+                    usar(&mut seq);
+                    println!("{}", if mordeu { "FISHED" } else { "NOBITE" });
+                    std::thread::sleep(Duration::from_millis(1500));
+                    if !mordeu {
+                        break;
+                    }
+                }
+            }
             "click" => {
                 // click <slot> [button 0=left 1=right] [mode 0=pickup 1=shift]: in the open window
                 let v: Vec<i32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
@@ -817,6 +873,15 @@ fn main() {
                     b.push(0); // nothing predicted on the cursor
                     let _ = conn.lock().unwrap().send(sb::play::CONTAINER_CLICK.0, &b);
                     println!("CLICKED {wid} {slot}");
+                }
+            }
+            "trade" => {
+                // trade <offer index>: pick a villager offer in the open merchant window
+                if let Ok(i) = rest.trim().parse::<i32>() {
+                    let mut b = Vec::new();
+                    put_varint(&mut b, i);
+                    let _ = conn.lock().unwrap().send(sb::play::SELECT_TRADE.0, &b);
+                    println!("TRADE {i}");
                 }
             }
             "button" => {

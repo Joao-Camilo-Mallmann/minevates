@@ -99,6 +99,14 @@ pub(super) struct State {
     pub(super) top_y_cache: HashMap<String, HashMap<(i32, i32), (i32, u64)>>,
     /// Player key to (clan tag, asked at this second), from the Clans plugin.
     pub(super) clans: HashMap<String, (Option<String>, u64)>,
+    /// MINEVATES PATCH: peaceful clans (issue #103), asked of the Clans plugin every 10 s.
+    pub(super) pacificos: Vec<land::Pacifico>,
+    /// Player key to the peaceful clan whose land they stand on (for the warning on entering).
+    pub(super) vistos: HashMap<String, Option<String>>,
+    /// Griefing tries on peaceful land, for the staff: (player key, text). Sent from the tick.
+    pub(super) alertas: Vec<(String, String)>,
+    /// Player key to the second of their last alert (one per 30 s).
+    pub(super) alertado: HashMap<String, u64>,
 }
 
 pub(super) static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -256,6 +264,10 @@ impl Plugin for Claims {
             border_black: id_of("black_concrete"),
             top_y_cache: HashMap::new(),
             clans: HashMap::new(),
+            pacificos: Vec::new(),
+            vistos: HashMap::new(),
+            alertas: Vec::new(),
+            alertado: HashMap::new(),
         });
         c::save_json("status.json", &serde_json::json!({ "version": VERSION, "loaded_at": c::now_secs() }));
 

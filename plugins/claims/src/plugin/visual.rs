@@ -359,10 +359,13 @@ pub(super) fn on_tick(server: Server) {
     if full_second {
         st.secs += 1;
     }
+    let players = server.get_all_players();
+    if full_second {
+        super::events::pacificos_tick(st, &players);
+    }
     let now = c::now_secs();
     let total_slices = (st.cfg.refresh_seconds.clamp(1, 4) as usize) * 2;
     let slice_budget = (st.cfg.max_particles / total_slices).max(1);
-    let players = server.get_all_players();
     let th = st.cfg.thai();
     let view_radius = st.cfg.view_radius;
     let particle_dist = PARTICLE_RENDER_DIST;
