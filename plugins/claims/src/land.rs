@@ -915,6 +915,50 @@ pub fn safe_for_border(block_name: &str) -> bool {
     b != "snow" && (b == "bedrock" || !UNSAFE.iter().any(|u| b.contains(u)))
 }
 
+/// MINEVATES PATCH: what a block means to a border that looks for the ground from the top of a column down.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Air, leaves, plants, torches: nothing to stand on, the ground is further down.
+    Cover,
+    /// One layer of snow: the line takes its place, as a carpet.
+    Snow,
+    /// A tree trunk: ground like any other, unless leaves were above it.
+    Log,
+    /// A full block that glass can stand in for.
+    Safe,
+    /// Water, slabs, chests and the like: this column gets no line.
+    Other,
+}
+
+/// MINEVATES PATCH: `no_collision` comes from the block state, so a plant the list of names never heard of
+/// is still cover, and the glass does not take its place one block above the ground.
+pub fn ground_kind(block_name: &str, air: bool, liquid: bool, no_collision: bool) -> Ground {
+    let b = short(block_name).to_ascii_lowercase();
+    // Water has no collision either: by name too, or a line would sink to the bottom of a lake
+    if liquid || matches!(b.as_str(), "water" | "lava" | "bubble_column" | "powder_snow") || b.contains("portal") {
+        return Ground::Other;
+    }
+    if air || b.ends_with("_leaves") {
+        return Ground::Cover;
+    }
+    if b == "snow" {
+        // Two layers or more have a height of their own, and a flat carpet there would make the player jitter
+        return if no_collision { Ground::Snow } else { Ground::Other };
+    }
+    if no_collision {
+        return Ground::Cover;
+    }
+    if b.ends_with("_log") || b.ends_with("_stem") {
+        return Ground::Log;
+    }
+    if safe_for_border(&b) { Ground::Safe } else { Ground::Other }
+}
+
+/// MINEVATES PATCH: blocks that the right click of a shovel changes (a path, a campfire put out).
+pub fn shovel_changes(block: &str) -> bool {
+    matches!(short(block), "grass_block" | "dirt" | "coarse_dirt" | "podzol" | "mycelium" | "rooted_dirt" | "campfire" | "soul_campfire")
+}
+
 /// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
 pub fn adaptive_step(base_step: i32, visible_claims: usize) -> i32 {
     let base = base_step.clamp(1, 10);
@@ -1305,6 +1349,42 @@ mod tests {
         }
         for bad in ["air", "water", "chest", "oak_slab", "farmland", "dirt_path", "soul_sand", "snow", "oak_leaves"] {
             assert!(!safe_for_border(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn border_looks_for_the_ground_under_plants_snow_and_leaves() {
+        // (name, air, liquid, no collision)
+        for plant in ["short_grass", "tall_grass", "dandelion", "poppy", "wheat", "oak_sapling", "sugar_cane", "fire", "torch", "rail"] {
+            assert_eq!(ground_kind(plant, false, false, true), Ground::Cover, "{plant}");
+        }
+        assert_eq!(ground_kind("minecraft:air", true, false, true), Ground::Cover);
+        assert_eq!(ground_kind("oak_leaves", false, false, false), Ground::Cover);
+        assert_eq!(ground_kind("snow", false, false, true), Ground::Snow);
+        // Thick snow has a height, and nothing flat can take its place
+        assert_eq!(ground_kind("snow", false, false, false), Ground::Other);
+        assert_eq!(ground_kind("oak_log", false, false, false), Ground::Log);
+        assert_eq!(ground_kind("stripped_birch_log", false, false, false), Ground::Log);
+        for ground in ["minecraft:grass_block", "stone", "sand", "snow_block", "oak_planks"] {
+            assert_eq!(ground_kind(ground, false, false, false), Ground::Safe, "{ground}");
+        }
+        // Water has no collision either, and is never looked through
+        assert_eq!(ground_kind("water", false, true, true), Ground::Other);
+        assert_eq!(ground_kind("minecraft:water", false, false, true), Ground::Other);
+        for other in ["chest", "oak_slab", "farmland", "moss_carpet", "bamboo"] {
+            assert_eq!(ground_kind(other, false, false, false), Ground::Other, "{other}");
+        }
+        assert_eq!(ground_kind("nether_portal", false, false, true), Ground::Other);
+        assert_eq!(ground_kind("powder_snow", false, false, true), Ground::Other);
+    }
+
+    #[test]
+    fn shovel_only_changes_dirt_and_campfires() {
+        for yes in ["minecraft:grass_block", "dirt", "coarse_dirt", "podzol", "mycelium", "rooted_dirt", "campfire", "soul_campfire"] {
+            assert!(shovel_changes(yes), "{yes}");
+        }
+        for no in ["stone", "chest", "oak_door", "dirt_path", "farmland", "sand"] {
+            assert!(!shovel_changes(no), "{no}");
         }
     }
 }

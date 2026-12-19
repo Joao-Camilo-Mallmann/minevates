@@ -14,7 +14,7 @@ use pumpkin_plugin_api::{Context, GameRule, GameRuleValue, Server};
 use crate::land;
 
 use super::tool::{
-    has_exclusive_shovel, held, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
+    has_exclusive_shovel, held, held_off, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
     offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
 use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
@@ -157,7 +157,7 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
         let (tool, stick) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
             Some(st) => (is_holding_claim_tool(&st.cfg, p), item == st.cfg.inspect_tool),
             None => {
-                if main_ex || (off_ex && item.is_empty()) {
+                if main_ex || (off_ex && land::shovel_changes(&e.block)) {
                     e.cancelled = true;
                 }
                 return e;
@@ -196,19 +196,30 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
             }
             return e;
         }
-        if main_ex || (off_ex && item.is_empty()) {
+        if main_ex {
+            e.cancelled = true;
+            return e;
+        }
+        // MINEVATES PATCH: the event does not say which hand clicked. The claim shovel in the off hand only acts
+        // on the blocks a shovel changes: there an empty main hand lets it through, and so does any item the
+        // game has no use for, so the click is refused where the player may not build. Doors, chests, food and
+        // blocks in the main hand work as usual everywhere else.
+        if off_ex && land::shovel_changes(&e.block) && (item.is_empty() || !may(p, x, z, land::BUILD)) {
             e.cancelled = true;
             return e;
         }
         reset_center_at(p, (x, y, z));
-        if land::is_bucket(&item) {
+        // MINEVATES PATCH: what the off hand holds counts like the main hand (its click is the same event)
+        let off = if off_ex { String::new() } else { held_off(p) };
+        if land::is_bucket(&item) || land::is_bucket(&off) {
             // The fluid lands beside the clicked block: nobody pours across a border
             if [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| !may(p, x + dx, z + dz, land::BUILD)) {
                 e.cancelled = true;
             }
             return e;
         }
-        let need = land::block_needs(&e.block).max(if land::item_changes_world(&item) { land::BUILD } else { 0 });
+        let changes = land::item_changes_world(&item) || land::item_changes_world(&off);
+        let need = land::block_needs(&e.block).max(if changes { land::BUILD } else { 0 });
         if need > 0 && !may(p, x, z, need) {
             e.cancelled = true;
         }
@@ -511,9 +522,12 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             .and_then(|b| e.player.get_inventory_item(b))
             .as_ref()
             .is_some_and(is_exclusive_shovel);
+        // The F key over a slot swaps it with the off hand, as button 40
+        let offhand_swap = e.hotbar_button == 40 && offhand_exclusive_shovel(&e.player);
         let touches_exclusive = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel)
             || e.cursor.as_ref().is_some_and(is_exclusive_shovel)
-            || hotbar_exclusive;
+            || hotbar_exclusive
+            || offhand_swap;
         if !touches_exclusive {
             return e;
         }
