@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use mcsv_common as c;
 use pumpkin_plugin_api::common::BlockPos;
 use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::scheduler::SchedulerExt;
 use pumpkin_plugin_api::wit::pumpkin::plugin::particles::Particle;
 use pumpkin_plugin_api::world::World;
 use pumpkin_plugin_api::Server;
@@ -90,13 +91,13 @@ fn format_claim_bar(
     let admin_suffix = if ignoring && rel != Relation::Mine { " &c[Admin]" } else { "" };
     match rel {
         Relation::Mine => {
-            let bal = balance.map_or_else(String::new, |left| format!(" &7| Saldo: &f{left}"));
+            let bal = balance.map_or_else(String::new, |left| format!(" &7| Saldo: &f{}", land::thousands(left)));
             format!("&b[Seu] &f{}{tag_suffix}{dim_suffix}{bal}", tr(th, "ที่ดินของคุณ", "Seu terreno"))
         }
         Relation::Clan => {
             let prefix = match owner_tag.filter(|t| !t.is_empty()) {
-                Some(t) => format!("&e[Cla {t}&e] &f"),
-                None => "&e[Cla] &f".to_owned(),
+                Some(t) => format!("&9[Cla {t}&9] &f"),
+                None => "&9[Cla] &f".to_owned(),
             };
             format!("{prefix}{} {owner_name}{access_suffix}{dim_suffix}{admin_suffix}", tr(th, "ที่ดินของ", "Terreno de"))
         }
@@ -143,6 +144,103 @@ fn safe_for_center_mark(block_name: &str) -> bool {
         "pane", "bars", "rail", "button", "pressure_plate", "lever", "anvil", "cauldron", "composter", "campfire",
     ];
     !UNSAFE.iter().any(|u| b.contains(u))
+}
+
+/// MINEVATES PATCH: most border blocks (glass and the light under it) shown to one player at a time.
+const MAX_BORDER_BLOCKS: usize = 2048;
+const BORDER_PREVIEW_OK: usize = 4;
+const BORDER_PREVIEW_BAD: usize = 5;
+/// MINEVATES PATCH: a drawing per `border_ids` entry, so nobody has to tell the colours apart: whole = yours,
+/// with gaps = someone close, zebra = somebody else's.
+const BORDER_LINES: [land::Line; 6] =
+    [land::Line::Solid, land::Line::Dashed, land::Line::Dotted, land::Line::Zebra, land::Line::Solid, land::Line::Dotted];
+
+fn border_index(rel: Relation) -> usize {
+    match rel {
+        Relation::Mine => 0,
+        Relation::Clan => 1,
+        Relation::Trusted => 2,
+        Relation::Other => 3,
+    }
+}
+
+/// MINEVATES PATCH: add the outline of a rectangle to `out` as glass (edges) and concrete (corners, black parts) in place of
+/// the ground, over a light so the colour stays clean and shows at night. Only full blocks are replaced, so what the player
+/// walks on keeps its shape.
+#[allow(clippy::too_many_arguments)]
+fn border_rect(st: &mut State, world: &World, dim: &str, rect: (i32, i32, i32, i32), at: (i32, i32), dist: i32, now: u64, kind: usize, out: &mut HashMap<(i32, i32, i32), u16>) {
+    let (edge, corner) = st.border_ids[kind];
+    if edge == 0 || corner == 0 {
+        return;
+    }
+    let floor = world.get_min_y();
+    for (x, z, is_corner) in land::outline_rect(rect.0, rect.1, rect.2, rect.3, 1, Some(at), dist, MAX_BORDER_BLOCKS / 2) {
+        if out.len() >= MAX_BORDER_BLOCKS {
+            return;
+        }
+        let block = match land::line_cell(BORDER_LINES[kind], rect, x, z) {
+            land::Cell::Gap => continue,
+            land::Cell::Black => st.border_black,
+            // Black glass over a light would be grey
+            land::Cell::Main if kind == BORDER_PREVIEW_BAD || is_corner => corner,
+            land::Cell::Main => edge,
+        };
+        let cached = st.border_y_cache.get(dim).and_then(|m| m.get(&(x, z))).filter(|(_, until)| *until > now).map(|(y, _)| *y);
+        let ground = cached.unwrap_or_else(|| {
+            let y = world.get_top_block_y(x, z);
+            let solid = |y: i32| y >= floor && land::safe_for_border(&world.get_block(BlockPos { x, y, z }).name);
+            let y = solid(y).then(|| (y, solid(y - 1)));
+            let columns = st.border_y_cache.entry(dim.to_owned()).or_default();
+            if columns.len() >= 8192 {
+                columns.clear();
+            }
+            // Spread the expiry, so a long border is not looked up again all in one tick
+            columns.insert((x, z), (y, now + 10 + ((x ^ z) & 15) as u64));
+            y
+        });
+        if let Some((y, solid_below)) = ground {
+            out.insert((x, y, z), block);
+            if solid_below && block == edge && st.border_base != 0 {
+                out.entry((x, y - 1, z)).or_insert(st.border_base);
+            }
+        }
+    }
+}
+
+fn is_border_block(st: &State, id: u16) -> bool {
+    id == st.border_base || id == st.border_black || st.border_ids.iter().any(|&(edge, corner)| id == edge || id == corner)
+}
+
+/// MINEVATES PATCH: did the player click a border block they are being shown? The server answers such a click
+/// with the real block, so the glass is sent again right after.
+pub(super) fn touch_border(server: &Server, p: &Player, pos: (i32, i32, i32)) -> bool {
+    let k = key(p);
+    let shown = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+        st.sessions.get(&k).and_then(|s| s.center_marks.get(&pos)).is_some_and(|&id| is_border_block(st, id))
+    });
+    if shown {
+        server.schedule_delayed_task(2, move |server| resend_border(&server, &k, pos));
+    }
+    shown
+}
+
+fn resend_border(server: &Server, k: &str, pos: (i32, i32, i32)) {
+    let Some(p) = server.get_all_players().into_iter().find(|p| key(p) == k) else { return };
+    let Some(mut guard) = try_lock() else { return };
+    let Some(st) = guard.as_mut() else { return };
+    let Some(id) = st.sessions.get(k).and_then(|s| s.center_marks.get(&pos)).copied() else { return };
+    let world = p.get_world();
+    if land::safe_for_border(&world.get_block(BlockPos { x: pos.0, y: pos.1, z: pos.2 }).name) {
+        p.send_block_change(BlockPos { x: pos.0, y: pos.1, z: pos.2 }, id);
+        return;
+    }
+    // The click really changed the ground (a hoe, for one): look at this column again on the next tick
+    if let Some(session) = st.sessions.get_mut(k) {
+        session.center_marks.remove(&pos);
+    }
+    if let Some(columns) = st.border_y_cache.get_mut(&world.get_dimension()) {
+        columns.remove(&(pos.0, pos.2));
+    }
 }
 
 /// MINEVATES PATCH: update `session.center_marks` to match `desired`, sending only diffs to the client.
@@ -228,7 +326,7 @@ pub(super) fn show_with_budget(st: &mut State, p: &Player, cl: &Claim, budget: &
     let (px, py, pz) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
     let particle_dist = PARTICLE_RENDER_DIST;
     let step = st.cfg.outline_step;
-    if !recently_shown && *budget > 0 {
+    if !recently_shown && *budget > 0 && !st.cfg.border_blocks {
         let pts = land::outline_rect(cl.x1, cl.z1, cl.x2, cl.z2, step, Some((px, pz)), particle_dist, *budget);
         spawn_rect_particles(p, py, &pts, corner, edge, budget);
     }
@@ -271,6 +369,9 @@ pub(super) fn on_tick(server: Server) {
     let adjacent_margin = st.cfg.adjacent_margin;
     let step = st.cfg.outline_step;
     let center_markers = st.cfg.center_markers;
+    let started = super::now_ms();
+    // MINEVATES PATCH: the claim underfoot and the `/claim max` preview are shown whole, as far as chunks are loaded
+    let whole_dist = ((i32::from(server.get_view_distance()) - 1) * 16).clamp(PARTICLE_RENDER_DIST, 128);
 
     for p in &players {
         let k = key(p);
@@ -283,7 +384,14 @@ pub(super) fn on_tick(server: Server) {
         let (x, y, z) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
         let holding_tool = is_holding_claim_tool(&st.cfg, p);
         let ignoring = st.ignoring.contains(&k);
-        let radar_on = st.sessions.get(&k).is_some_and(|s| s.radar_on);
+        let radar_on = st.sessions.get(&k).and_then(|s| s.radar_on).unwrap_or(st.cfg.border_always);
+        {
+            let session = st.sessions.entry(k.clone()).or_default();
+            if !session.last_pos.as_ref().is_some_and(|(d, lx, lz)| d == &dim && (lx - x).abs().max((lz - z).abs()) < 24) {
+                session.resend_at = now + 2;
+            }
+            session.last_pos = Some((dim.clone(), x, z));
+        }
         let show_radar = holding_tool || radar_on;
 
         // 1. Expire pinned claims and suppressed centers, and drop deleted claims
@@ -316,8 +424,27 @@ pub(super) fn on_tick(server: Server) {
             }
         }
 
-        let mut budget: usize = slice_budget;
+        // MINEVATES PATCH: with borders drawn as blocks there are no particles at all
+        let mut budget: usize = if st.cfg.border_blocks { 0 } else { slice_budget };
         let mut desired_centers: HashMap<(i32, i32, i32), u16> = HashMap::new();
+        // MINEVATES PATCH: glass on the ground instead of edge particles; deep underground it could not be seen.
+        let mut border: HashMap<(i32, i32, i32), u16> = HashMap::new();
+        let pending = st.sessions.get_mut(&k).and_then(|s| {
+            if s.pending.as_ref().is_some_and(|q| q.until <= now) {
+                s.pending = None;
+            }
+            s.pending.as_ref().filter(|q| q.dim == dim).map(|q| q.rect)
+        });
+        let glass = st.cfg.border_blocks && (holding_tool || pending.is_some() || !to_draw.is_empty()) && y >= cached_top_y(st, &world, &dim, x, z, now) - 8;
+        if let Some(rect) = pending {
+            if glass {
+                border_rect(st, &world, &dim, rect, (x, z), whole_dist, now, BORDER_PREVIEW_OK, &mut border);
+            } else if budget > 0 {
+                let all_pts = land::outline_rect(rect.0, rect.1, rect.2, rect.3, step, Some((x, z)), particle_dist, budget * total_slices);
+                let pts = land::slice_points(&all_pts, step, slice, total_slices);
+                spawn_rect_particles(p, y, &pts, Particle::EndRod, Particle::Snowflake, &mut budget);
+            }
+        }
         let mut hud_text: Option<String> = None;
 
         if holding_tool {
@@ -337,6 +464,10 @@ pub(super) fn on_tick(server: Server) {
             };
 
             if let Some(pv) = preview {
+                if glass {
+                    let kind = if pv.problem.is_none() { BORDER_PREVIEW_OK } else { BORDER_PREVIEW_BAD };
+                    border_rect(st, &world, &dim, (pv.x1, pv.z1, pv.x2, pv.z2), (x, z), PARTICLE_RENDER_DIST, now, kind, &mut border);
+                }
                 if budget > 0 {
                     let (corner, edge) = if pv.problem.is_none() {
                         (Particle::EndRod, Particle::Snowflake)
@@ -406,7 +537,7 @@ pub(super) fn on_tick(server: Server) {
                     r
                 });
                 hud_text = Some(match res {
-                    Ok(ms) => format!("&bArea livre &7| &eMax aqui: &f/claim {} &7({}x{}) | Saldo: &f{left}", ms.radius, ms.side, ms.side),
+                    Ok(ms) => format!("&bArea livre &7| &eCabe um terreno de &f{0}x{0} &7(/claim max) | Saldo: &f{1}", ms.side, land::thousands(left)),
                     Err(Problem::Overlaps(who)) => format!("&eArea livre &7| &6Vizinho ({who}) impede terreno aqui"),
                     Err(e) => format!("&eArea livre &7| &6{}", short_problem(th, &e)),
                 });
@@ -462,6 +593,18 @@ pub(super) fn on_tick(server: Server) {
                 continue;
             };
             let (rel, _, _) = inspect_claim_fields(st, &k, &cl_owner, direct_lvl, clan_lvl, public_lvl);
+            if glass {
+                let mut rect = HashMap::new();
+                let dist = if Some(cl_id) == current_id { whole_dist } else { PARTICLE_RENDER_DIST };
+                border_rect(st, &world, &dim, (cl_x1, cl_z1, cl_x2, cl_z2), (x, z), dist, now, border_index(rel), &mut rect);
+                // The preview was drawn first and stays on top
+                for (pos, id) in rect {
+                    if border.len() >= MAX_BORDER_BLOCKS {
+                        break;
+                    }
+                    border.entry(pos).or_insert(id);
+                }
+            }
             if budget > 0 {
                 let share = land::claim_budget_share(budget, total_draw - pos_idx);
                 if share > 0 {
@@ -495,9 +638,32 @@ pub(super) fn on_tick(server: Server) {
             }
         }
 
+        // MINEVATES PATCH: one debug line when the claim underfoot, or what is drawn, changes
+        let seen = (current_id, total_draw, !border.is_empty());
+        if st.sessions.get(&k).map_or((None, 0, false), |s| s.debug_seen) != seen {
+            let here = match current_idx.and_then(|i| st.book.claims.get(i)) {
+                Some(cl) => format!("no terreno #{} de {}", cl.id, cl.owner_name),
+                None => "em area livre".to_owned(),
+            };
+            super::debug(&format!(
+                "{} em {x},{y},{z} {here}; mostrando {total_draw} terreno(s), {} blocos de vidro (pa na mao: {}, /claim ver: {})",
+                p.get_name(),
+                border.values().filter(|&&id| id != st.border_base).count(),
+                if holding_tool { "sim" } else { "nao" },
+                if radar_on { "ligado" } else { "desligado" }
+            ));
+            st.sessions.entry(k.clone()).or_default().debug_seen = seen;
+        }
         let session = st.sessions.entry(k).or_default();
-        if center_markers {
+        if center_markers || st.cfg.border_blocks {
+            desired_centers.extend(border);
             desired_centers.retain(|cp, _| !session.suppressed_centers.get(cp).is_some_and(|&u| u > now));
+            if session.resend_at != 0 && now >= session.resend_at {
+                session.resend_at = 0;
+                for (pos, &id) in desired_centers.iter().filter(|(pos, id)| session.center_marks.get(pos) == Some(id)) {
+                    p.send_block_change(BlockPos { x: pos.0, y: pos.1, z: pos.2 }, id);
+                }
+            }
             sync_center_marks(p, session, desired_centers);
         } else if !session.center_marks.is_empty() {
             clear_center_marks(p, session);
@@ -508,6 +674,10 @@ pub(super) fn on_tick(server: Server) {
                 send_hud(session, p, now, text);
             }
         }
+    }
+    let took = super::now_ms().saturating_sub(started);
+    if took >= 15 {
+        super::debug(&format!("desenhar as linhas levou {took} ms para {} jogador(es)", players.len()));
     }
     if full_second {
         if !st.arrows.is_empty() {

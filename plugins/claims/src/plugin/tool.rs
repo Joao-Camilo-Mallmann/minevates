@@ -150,5 +150,6 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
             }
         }
     };
+    super::debug(&format!("{} clicou com a pa em {x},{z}: {}", p.get_name(), c::plain(&line)));
     c::tell(p, &format!("{PREFIX}{line}"));
 }

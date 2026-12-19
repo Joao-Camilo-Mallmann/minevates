@@ -158,6 +158,11 @@ pub fn log_info(message: &str) {
     pumpkin_plugin_api::logging::log(pumpkin_plugin_api::logging::LogLevel::Info, message);
 }
 
+/// Like `log_info`, shown only when the server logs at debug level (`RUST_LOG=debug`).
+pub fn log_debug(message: &str) {
+    pumpkin_plugin_api::logging::log(pumpkin_plugin_api::logging::LogLevel::Debug, message);
+}
+
 /// Strip `&x` color codes for console logs.
 pub fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

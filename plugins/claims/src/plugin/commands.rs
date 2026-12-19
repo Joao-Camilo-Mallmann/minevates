@@ -2,16 +2,91 @@
 use mcsv_common as c;
 use pumpkin_plugin_api::command::{ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs, StringType};
 use pumpkin_plugin_api::commands::CommandHandler;
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::text::TextComponent;
 use pumpkin_plugin_api::{Context, Server};
 
 use crate::land::{self, Claim};
 
 use super::tool::{claim_shovel, has_exclusive_shovel, is_holding_claim_tool};
 use super::visual::{clear_center_marks, show, show_with_budget};
-use super::{ADMIN_VERBS, NS, PLAYER_VERBS, PREFIX, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
+use super::{ADMIN_VERBS, NS, PLAYER_VERBS, PREFIX, Pending, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
 
 fn valid_target(name: &str) -> bool {
     name == land::PUBLIC || name == land::CLAN || ((1..=32).contains(&name.len()) && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.'))
+}
+
+/// MINEVATES PATCH: seconds the `/claim max` preview waits for `/claim confirmar`.
+const PENDING_SECS: u64 = 60;
+
+/// MINEVATES PATCH: a chat line with its `[[label|/command]]` parts as buttons. A command ending in a space
+/// still needs a word from the player, so it goes to the chat box instead of running.
+fn rich(text: &str) -> TextComponent {
+    let mut parts = text.split("[[");
+    let mut out = TextComponent::text("").add_child(c::color(parts.next().unwrap_or_default()));
+    for part in parts {
+        let Some((button, rest)) = part.split_once("]]") else { continue };
+        let (label, cmd) = button.split_once('|').unwrap_or((button, ""));
+        let label = c::color(label);
+        let button = if cmd.ends_with(' ') { label.click_suggest_command(cmd) } else { label.click_run_command(cmd) };
+        out = out.add_child(button.hover_show_text(c::color(&format!("&7Clique: &f{cmd}"))));
+        if !rest.is_empty() {
+            out = out.add_child(c::color(rest));
+        }
+    }
+    out
+}
+
+/// MINEVATES PATCH: `/claim` alone lists what there is to do, most useful first.
+fn menu(left: i64) -> String {
+    let mut out = format!("&a&lTerrenos &7- voce tem &f{} &7blocos &8(clique para usar)", land::thousands(left));
+    for (cmd, what) in [
+        ("/claim max", "maior terreno que cabe aqui, com previa"),
+        ("/claim pa", "pa para marcar os cantos na mao"),
+        ("/claim criar ", "cria em volta de voce: &f/claim criar 20 &7faz 20 x 20"),
+        ("/claim ver", "liga ou desliga as linhas no chao"),
+        ("/claim info", "de quem e este terreno e quem pode mexer"),
+        ("/claim lista", "todos os seus terrenos"),
+        ("/claim amigo ", "deixa alguem construir: &f/claim amigo <nome>"),
+        ("/claim remover ", "tira a permissao: &f/claim remover <nome>"),
+        ("/claim apagar", "apaga o terreno onde voce esta"),
+    ] {
+        out.push_str(&format!("\n [[&b{}|{cmd}]] &7{what}", cmd.trim_end()));
+    }
+    out
+}
+
+/// MINEVATES PATCH: create a claim between two corners and say what it cost and what comes next.
+fn create(st: &mut State, p: &Player, k: &str, dim: &str, a: (i32, i32), b: (i32, i32)) -> Vec<String> {
+    let th = st.cfg.thai();
+    let left = free(st, k);
+    match st.book.create(&st.cfg, k, &p.get_name(), dim, a, b, left, c::now_secs()) {
+        Ok(id) => {
+            st.dirty = true;
+            st.ledgers.entry(k.to_owned()).or_default().name = p.get_name();
+            let Some(cl) = st.book.claims.iter().find(|cl| cl.id == id).cloned() else { return Vec::new() };
+            show(st, p, &cl);
+            let (w, d) = (cl.x2 - cl.x1 + 1, cl.z2 - cl.z1 + 1);
+            vec![if th {
+                format!("&aจองที่ดินแล้ว {w}x{d} &7· บล็อกจองเหลือ &f{}", free(st, k))
+            } else {
+                format!(
+                    "&a&lTerreno criado: {w} x {d}\n &7Saldo: &f{} blocos\n &7So voce constroi aqui. [[&b[DEIXAR UM AMIGO CONSTRUIR]|/claim amigo ]]",
+                    land::thousands(free(st, k))
+                )
+            }]
+        }
+        Err(e) => vec![problem(th, &e)],
+    }
+}
+
+/// MINEVATES PATCH: Portuguese words for the special `/trust` targets.
+fn target_word(word: &str) -> String {
+    match word.to_lowercase().as_str() {
+        "cla" | "clã" => land::CLAN.to_owned(),
+        "publico" | "público" => land::PUBLIC.to_owned(),
+        _ => word.to_owned(),
+    }
 }
 
 fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &[String]) -> Vec<String> {
@@ -32,6 +107,55 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
     match verb {
         "claim" => {
             let (Some(p), Some((k, dim, x, z))) = (&player, &spot) else { return ingame() };
+            // MINEVATES PATCH: everything a player does with claims is a word after /claim; the old commands still work.
+            let rest = w.get(1..).unwrap_or_default();
+            match arg.to_lowercase().as_str() {
+                "" | "ajuda" | "help" => return vec![menu(free(st, k))],
+                "info" => return run(st, server, sender, "claiminfo", &[]),
+                "lista" => return run(st, server, sender, "claimslist", &[]),
+                "explosoes" => return run(st, server, sender, "claimexplosions", &[]),
+                "amigo" => {
+                    let level = rest.get(1).map(|s| s.to_lowercase());
+                    let verb = match level.as_deref() {
+                        None | Some("construir") => "trust",
+                        Some("bau" | "baus") => "containertrust",
+                        Some("porta" | "portas" | "acesso") => "accesstrust",
+                        Some(_) => "",
+                    };
+                    let Some(who) = rest.first().filter(|_| !verb.is_empty()) else {
+                        return vec!["&eComo usar: &f/claim amigo <nome>\n &7So baus: &f/claim amigo <nome> bau\n &7So portas e botoes: &f/claim amigo <nome> porta\n &7Seu cla inteiro: &f/claim amigo cla".to_owned()];
+                    };
+                    return run(st, server, sender, verb, &[target_word(who)]);
+                }
+                "remover" => {
+                    let Some(who) = rest.first() else {
+                        return vec!["&eComo usar: &f/claim remover <nome>\n &7Tirar todo mundo: &f/claim remover todos".to_owned()];
+                    };
+                    let who = if who.eq_ignore_ascii_case("todos") { "all".to_owned() } else { target_word(who) };
+                    return run(st, server, sender, "untrust", &[who]);
+                }
+                "apagar" => {
+                    let Some(cl) = mine(st).and_then(|id| st.book.claims.iter().find(|cl| cl.id == id)) else { return no_claim() };
+                    if rest.first().is_some_and(|s| s.eq_ignore_ascii_case("confirmar")) {
+                        return run(st, server, sender, "abandonclaim", &[]);
+                    }
+                    return vec![format!(
+                        "&eApagar este terreno de {} x {}?\n &7O que foi construido fica, mas qualquer um vai poder mexer.\n &7Voce recebe &f{} &7blocos de volta.\n [[&c&l[APAGAR]|/claim apagar confirmar]]",
+                        cl.x2 - cl.x1 + 1,
+                        cl.z2 - cl.z1 + 1,
+                        land::thousands(cl.area())
+                    )];
+                }
+                "confirmar" => {
+                    let now = c::now_secs();
+                    let pending = st.sessions.get_mut(k).and_then(|s| s.pending.take()).filter(|q| q.until > now && &q.dim == dim);
+                    let Some(q) = pending else {
+                        return vec!["&eNada para confirmar. &7Use [[&b/claim max|/claim max]] &7para ver a previa.".to_owned()];
+                    };
+                    return create(st, p, k, dim, (q.rect.0, q.rect.1), (q.rect.2, q.rect.3));
+                }
+                _ => {}
+            }
             // MINEVATES PATCH: /claim pa gives the dedicated unbreakable claim shovel into an empty main hand with a 5-min persistent cooldown.
             if arg.eq_ignore_ascii_case("pa") || arg.eq_ignore_ascii_case("ferramenta") || arg.eq_ignore_ascii_case("tool") {
                 if has_exclusive_shovel(p) {
@@ -58,15 +182,18 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             if arg.eq_ignore_ascii_case("ver") || arg.eq_ignore_ascii_case("visualizar") || arg.eq_ignore_ascii_case("view") {
                 let holding = is_holding_claim_tool(&st.cfg, p);
                 let session = st.sessions.entry(k.clone()).or_default();
-                session.radar_on = !session.radar_on;
-                let on = session.radar_on;
-                if !on && !holding {
-                    clear_center_marks(p, session);
+                let on = !session.radar_on.unwrap_or(st.cfg.border_always);
+                session.radar_on = Some(on);
+                if !on {
+                    session.pinned.clear();
+                    if !holding {
+                        clear_center_marks(p, session);
+                    }
                 }
                 return vec![if on {
-                    tr(th, "&bเปิดการแสดงผลที่ดินแล้ว", "&bVisualizacao de terrenos ligada &7(use /claim ver novamente para desligar)").to_owned()
+                    tr(th, "&bเปิดการแสดงผลที่ดินแล้ว", "&aLinhas dos terrenos ligadas\n &bLinha inteira: &fseu\n &9Tracejada: &fdo seu cla\n &ePontilhada: &fde amigo\n &6Zebrada com preto: &fde outro jogador\n &7Para desligar: [[&b/claim ver|/claim ver]]").to_owned()
                 } else {
-                    tr(th, "&eปิดการแสดงผลที่ดินแล้ว", "&eVisualizacao de terrenos desligada &7(segurar a Pa de Terreno continua mostrando)").to_owned()
+                    tr(th, "&eปิดการแสดงผลที่ดินแล้ว", "&eLinhas dos terrenos desligadas &7(com a Pa de Terreno na mao elas continuam)").to_owned()
                 }];
             }
             // MINEVATES PATCH: /claim cancelar clears active corner/resize selection; /claim max reports max square here.
@@ -74,8 +201,9 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 let had = if let Some(session) = st.sessions.get_mut(k) {
                     let a = session.first.take().is_some();
                     let b = session.resize.take().is_some();
+                    let max = session.pending.take().is_some();
                     clear_center_marks(p, session);
-                    a || b
+                    a || b || max
                 } else {
                     false
                 };
@@ -85,28 +213,26 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     tr(th, "&7ไม่มีการเลือกที่ค้างอยู่", "&7Nenhuma marcacao ativa").to_owned()
                 }];
             }
-            let left = free(st, k);
+            // MINEVATES PATCH: /claim max draws the biggest claim that fits here and waits for /claim confirmar.
             if arg.eq_ignore_ascii_case("max") {
-                // MINEVATES PATCH: 5 s cooldown + shared 100-packet budget + max 3 claims highlighted.
                 let now = c::now_secs();
+                let left = free(st, k);
                 let session = st.sessions.entry(k.clone()).or_default();
-                if now < session.last_max_at + 5 {
-                    let rem = session.last_max_at + 5 - now;
-                    return vec![format!("&eAguarde {rem}s para usar /claim max novamente")];
+                if now < session.last_max_at + 2 {
+                    return vec!["&eEspere um instante e tente de novo".to_owned()];
                 }
                 session.last_max_at = now;
+                session.pending = None;
+                let me = p.get_name();
                 let res = st.book.max_square_radius(&st.cfg, k, dim, *x, *z, left);
+                // Light up whoever is in the way, and up to 3 claims in all
                 let mut near: Vec<Claim> = st.book.nearby(dim, *x, *z, st.cfg.view_radius).into_iter().take(3).cloned().collect();
-                if let Ok(ref ms) = res
-                    && let Some(bid) = ms.blocking_claim
-                    && !near.iter().any(|c| c.id == bid)
-                    && let Some(blocker) = st.book.claims.iter().find(|c| c.id == bid).cloned()
+                let blocker = res.as_ref().ok().and_then(|ms| ms.blocking_claim).and_then(|id| st.book.claims.iter().find(|cl| cl.id == id)).cloned();
+                if let Some(cl) = &blocker
+                    && !near.iter().any(|n| n.id == cl.id)
                 {
-                    if near.len() >= 3 {
-                        near[2] = blocker;
-                    } else {
-                        near.push(blocker);
-                    }
+                    near.truncate(2);
+                    near.push(cl.clone());
                 }
                 let mut budget = st.cfg.max_particles;
                 let total = near.len();
@@ -116,39 +242,48 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     show_with_budget(st, p, cl, &mut local);
                     budget -= share - local;
                 }
-                return match res {
+                return vec![match res {
                     Ok(ms) => {
-                        let motivo = if ms.limited_by_neighbor {
-                            tr(th, "จำกัดโดยที่ดินข้างเคียง", "limitado por terreno vizinho")
+                        let r = ms.radius;
+                        let session = st.sessions.entry(k.clone()).or_default();
+                        (session.first, session.resize) = (None, None);
+                        session.pending = Some(Pending { dim: dim.clone(), rect: (x - r, z - r, x + r, z + r), until: now + PENDING_SECS });
+                        land::max_fits_text(&ms, blocker.as_ref().map(|cl| cl.owner_name.as_str()), &me, left)
+                    }
+                    Err(land::Problem::Overlaps(who)) => {
+                        let own = who.eq_ignore_ascii_case(&me);
+                        if st.book.at(dim, *x, *z).is_some() {
+                            let whose = if own { "em um terreno seu".to_owned() } else { format!("no terreno de &e{who}") };
+                            land::max_blocked_text(&format!("voce ja esta {whose}"), "va para uma area livre e use &b/claim max")
                         } else {
-                            tr(th, "จำกัดโดยบล็อกจองของคุณ", "limitado pelo seu saldo de blocos")
-                        };
-                        vec![format!(
-                            "&a{} &f/claim {} &7({}x{}, {} {}, {motivo}) &7· {} &f{left}",
-                            tr(th, "ขนาดสูงสุดตรงนี้:", "Maior Terreno aqui:"),
-                            ms.radius,
-                            ms.side,
-                            ms.side,
-                            ms.area,
-                            tr(th, "บล็อก", "blocos"),
-                            tr(th, "บล็อกจองเหลือ", "blocos restantes")
-                        )]
+                            let whose = if own { "de outro terreno seu".to_owned() } else { format!("do terreno de &e{who}") };
+                            land::max_blocked_text(&format!("muito perto {whose}"), "afaste-se alguns blocos e use &b/claim max")
+                        }
                     }
-                    Err(e) => vec![problem(th, &e)],
-                };
-            }
-            let r = arg.parse::<i32>().unwrap_or(st.cfg.claim_radius).clamp(1, land::MAX_SIDE / 2 - 1);
-            match st.book.create(&st.cfg, k, &p.get_name(), dim, (x - r, z - r), (x + r, z + r), left, c::now_secs()) {
-                Ok(id) => {
-                    st.dirty = true;
-                    st.ledgers.entry(k.clone()).or_default().name = p.get_name();
-                    if let Some(cl) = st.book.claims.iter().find(|cl| cl.id == id).cloned() {
-                        show(st, p, &cl);
+                    Err(land::Problem::NeedBlocks(n)) => land::max_blocked_text(
+                        &format!("faltam {} blocos no seu saldo", land::thousands(n)),
+                        "jogue mais um pouco: voce ganha blocos por tempo online",
+                    ),
+                    Err(land::Problem::TooNarrow(_) | land::Problem::TooSmall(_)) => {
+                        land::max_blocked_text("seu saldo nao chega ao tamanho minimo", "jogue mais um pouco: voce ganha blocos por tempo online")
                     }
-                    vec![format!("&a{} {}x{} &7· {} &f{}", tr(th, "จองที่ดินแล้ว", "Terreno criado"), r * 2 + 1, r * 2 + 1, tr(th, "บล็อกจองเหลือ", "blocos de Terreno restantes"), free(st, k))]
-                }
-                Err(e) => vec![problem(th, &e)],
+                    Err(land::Problem::TooMany(n)) => {
+                        land::max_blocked_text(&format!("voce ja tem o limite de {n} terrenos"), "apague um com &b/claim apagar &fou aumente um que ja tem")
+                    }
+                    Err(e) => problem(th, &e),
+                }];
             }
+            // MINEVATES PATCH: an unknown word used to create a claim of the default size
+            let size = match (arg.eq_ignore_ascii_case("criar"), rest.first()) {
+                (true, None) => Ok(st.cfg.claim_radius * 2 + 1),
+                (true, Some(n)) => n.parse::<i32>(),
+                (false, _) => arg.parse::<i32>(),
+            };
+            let Ok(size) = size else {
+                return vec![format!("&cNao entendi &f/claim {}\n &7Veja as opcoes: [[&b/claim|/claim]]", w.join(" ").replace(['[', ']', '|', '&'], ""))];
+            };
+            let (a, b) = land::square_around(*x, *z, size);
+            create(st, p, k, dim, a, b)
         }
         "abandonclaim" | "deleteclaim" => {
             if verb == "deleteclaim" && !is_admin(sender) {
@@ -230,6 +365,29 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 return vec![tr(th, "&7ตรงนี้ยังไม่มีใครจอง", "&7Ninguem criou Terreno aqui").to_owned()];
             };
             let names = |level: u8| cl.trust.iter().filter(|(_, l)| **l == level).map(|(n, _)| if n == land::CLAN { "clan" } else { n.as_str() }).collect::<Vec<_>>().join(", ");
+            if !th {
+                // MINEVATES PATCH: one labelled fact per line
+                let mut text = format!(
+                    "&a&lTerreno de {}\n &7Tamanho: &f{} x {} &7({} blocos)\n &7De &f{}, {} &7ate &f{}, {}",
+                    cl.owner_name, cl.x2 - cl.x1 + 1, cl.z2 - cl.z1 + 1, land::thousands(cl.area()), cl.x1, cl.z1, cl.x2, cl.z2
+                );
+                for (level, label) in [(land::BUILD, "Podem construir"), (land::CONTAINER, "Podem abrir baus"), (land::ACCESS, "Podem usar portas")] {
+                    let list = names(level);
+                    if !list.is_empty() {
+                        text.push_str(&format!("\n &7{label}: &f{list}"));
+                    }
+                }
+                if cl.trust.is_empty() {
+                    text.push_str("\n &7Ninguem alem do dono pode mexer aqui");
+                }
+                if cl.explosions {
+                    text.push_str("\n &eExplosoes quebram blocos aqui");
+                }
+                if let Some(p) = &player {
+                    show(st, p, &cl);
+                }
+                return vec![text];
+            }
             let mut out = vec![format!("&e{} {}", tr(th, "ที่ดินของ", "Terreno de"), describe(th, &cl))];
             for (level, label) in [(land::BUILD, tr(th, "สร้างได้", "construir")), (land::CONTAINER, tr(th, "เปิดหีบได้", "baus")), (land::ACCESS, tr(th, "ใช้ประตูได้", "acesso"))] {
                 let list = names(level);
@@ -247,6 +405,15 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
         }
         "claimslist" | "claimlist" => {
             let Some((k, ..)) = &spot else { return ingame() };
+            if !th {
+                let own: Vec<&Claim> = st.book.claims.iter().filter(|cl| &cl.owner == k).collect();
+                let mut text = format!("&a&lSeus terrenos: {}\n &7Saldo: &f{} &7blocos livres, &f{} &7em uso", own.len(), land::thousands(free(st, k)), land::thousands(st.book.used(k)));
+                for cl in own {
+                    let world = if land::short(&cl.dim) == "overworld" { String::new() } else { format!(" &7em {}", land::short(&cl.dim)) };
+                    text.push_str(&format!("\n &b{} x {} &7perto de &f{}, {}{world}", cl.x2 - cl.x1 + 1, cl.z2 - cl.z1 + 1, (cl.x1 + cl.x2) / 2, (cl.z1 + cl.z2) / 2));
+                }
+                return vec![text];
+            }
             let mut out = vec![format!(
                 "&7{} &f{} &7· {} &f{}",
                 tr(th, "บล็อกจองเหลือ", "blocos de Terreno restantes"), free(st, k), tr(th, "ใช้ไป", "usados"), st.book.used(k)
@@ -314,6 +481,10 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuracao recarregada"))]
         }
         "version" => vec![format!("&fClaims {VERSION}")],
+        _ if !th => match &spot {
+            Some((k, ..)) => vec![menu(free(st, k))],
+            None => ingame(),
+        },
         _ => vec![
             format!("&eClaims: {}", tr(th, "คลิกขวาสองมุมด้วยพลั่วจองที่ดิน (/claim pa) เพื่อจองที่ดิน คลิกด้วยไม้ (stick) เพื่อดูเจ้าของ", "clique com o botao direito em dois cantos com a Pa de Terreno (/claim pa) para criar um Terreno, ou use um graveto para inspecionar")),
             format!("&f/claim [{}|pa|ver|max|cancelar] &7| &f/abandonclaim &7| &f/trust &7| &f/containertrust &7| &f/accesstrust &7| &f/untrust &7| &f/trustlist &7| &f/claimslist &7| &f/claimexplosions", tr(th, "รัศมี", "raio")),
@@ -363,7 +534,8 @@ impl CommandHandler for Cmd {
             run(st, &server, &sender, &verb, &w)
         };
         for line in lines {
-            c::reply(&sender, &format!("{PREFIX}{line}"));
+            super::debug(&format!("resposta: {}", c::plain(&land::unmark(&line)).replace('\n', " |")));
+            sender.send_message(rich(&format!("{PREFIX}{line}")));
         }
         Ok(1)
     }
@@ -387,7 +559,7 @@ pub(super) fn register(context: &Context) {
     for verb in PLAYER_VERBS {
         let mut cmd = Command::new(&[(*verb).to_owned()], "Claims").execute(Cmd::plain(verb, "args"));
         let (literals, arg_name): (&[&str], &str) = match *verb {
-            "claim" => (&["pa", "ver", "max", "cancelar"], "raio"),
+            "claim" => (&["ajuda", "max", "confirmar", "cancelar", "pa", "ver", "info", "lista", "explosoes"], "tamanho"),
             "abandonallclaims" => (&["confirm"], "args"),
             "trust" | "containertrust" | "accesstrust" => (&["clan", "public"], "jogador"),
             "untrust" => (&["clan", "public", "all"], "jogador"),
@@ -395,6 +567,12 @@ pub(super) fn register(context: &Context) {
         };
         for lit in literals {
             cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed(verb, lit)));
+        }
+        if *verb == "claim" {
+            for (lit, arg_key) in [("criar", "tamanho"), ("amigo", "jogador"), ("remover", "jogador"), ("apagar", "confirmar")] {
+                let with_arg = Cmd { verb, fixed: Some(lit), arg_key };
+                cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed(verb, lit)).then(greedy(arg_key).execute(with_arg)));
+            }
         }
         cmd = cmd.then(greedy(arg_name).execute(Cmd::plain(verb, arg_name)));
         context.register_command(cmd, &format!("{NS}:claim"));

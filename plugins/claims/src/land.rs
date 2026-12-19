@@ -72,6 +72,12 @@ pub struct Config {
     /// MINEVATES PATCH: optional client-side center marker blocks (off by default for FPS and zero desync).
     #[serde(default)]
     pub center_markers: bool,
+    /// MINEVATES PATCH: draw borders as client-side stained glass on the ground, without any particles.
+    #[serde(default)]
+    pub border_blocks: bool,
+    /// MINEVATES PATCH: claim lines start switched on for everybody; `/claim ver` switches them off.
+    #[serde(default)]
+    pub border_always: bool,
 }
 
 fn default_view_radius() -> i32 {
@@ -129,6 +135,8 @@ impl Default for Config {
             refresh_seconds: default_refresh_seconds(),
             adjacent_margin: default_adjacent_margin(),
             center_markers: false,
+            border_blocks: false,
+            border_always: false,
         }
     }
 }
@@ -630,6 +638,66 @@ pub struct MaxSquare {
     pub blocking_claim: Option<u64>,
 }
 
+/// MINEVATES PATCH: opposite corners of a claim `size` blocks wide with `(x, z)` in the middle. The number a
+/// player types is the size they get (it used to be a radius: 50 made 101 x 101).
+pub fn square_around(x: i32, z: i32, size: i32) -> ((i32, i32), (i32, i32)) {
+    let size = size.clamp(1, MAX_SIDE);
+    let (x1, z1) = (x - size / 2, z - size / 2);
+    ((x1, z1), (x1 + size - 1, z1 + size - 1))
+}
+
+/// MINEVATES PATCH: 12379 as `12.379`.
+pub fn thousands(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::from(if n < 0 { "-" } else { "" });
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// MINEVATES PATCH: chat lines carry buttons as `[[label|/command]]`; this is the same text without them.
+pub fn unmark(text: &str) -> String {
+    let mut parts = text.split("[[");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once("]]") {
+            Some((button, rest)) => {
+                out.push_str(button.split_once('|').map_or(button, |(label, _)| label));
+                out.push_str(rest);
+            }
+            None => out.push_str(part),
+        }
+    }
+    out
+}
+
+/// MINEVATES PATCH: `/claim max` when a claim fits: size, cost, what stops it from being bigger, and the
+/// buttons that create it or give up. `neighbor` is whose claim is in the way (`None` = the balance is).
+pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64) -> String {
+    let limit = match neighbor {
+        Some(who) if who.eq_ignore_ascii_case(me) => "outro terreno seu esta perto".to_owned(),
+        Some(who) => format!("o terreno de &e{who} &festa perto"),
+        None if ms.radius >= (MAX_SIDE - 1) / 2 => "e o maior tamanho permitido".to_owned(),
+        None => "e o que seu saldo paga".to_owned(),
+    };
+    format!(
+        "&a&lMaior terreno aqui: {0} x {0}\n &7Custo: &f{1} blocos &7(voce tem &f{2}&7, sobram &f{3}&7)\n &7Por que nao maior: &f{limit}\n &7A linha &fbranca &7no chao mostra onde ele fica\n [[&a&l[CRIAR TERRENO]|/claim confirmar]]   [[&c[CANCELAR]|/claim cancelar]]",
+        ms.side,
+        thousands(ms.area),
+        thousands(left),
+        thousands(left - ms.area)
+    )
+}
+
+/// MINEVATES PATCH: `/claim max` when nothing fits: why, and what to do about it.
+pub fn max_blocked_text(reason: &str, tip: &str) -> String {
+    format!("&c&lNao cabe um terreno aqui\n &7Motivo: &f{reason}\n &7O que fazer: &f{tip}")
+}
+
 /// Claim blocks a player has left.
 pub fn free_blocks(cfg: &Config, ledger: Option<&Ledger>, used: i64) -> i64 {
     let (accrued, bonus) = ledger.map_or((0.0, 0), |l| (l.accrued, l.bonus));
@@ -797,6 +865,54 @@ pub fn outline_rect(x1: i32, z1: i32, x2: i32, z2: i32, step: i32, center: Optio
         }
     }
     out
+}
+
+/// MINEVATES PATCH: how a claim line is drawn, so that it can be told apart without seeing its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    Solid,
+    /// Three blocks, one gap.
+    Dashed,
+    /// Every other block.
+    Dotted,
+    /// No gaps, every other block black, like hazard tape.
+    Zebra,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cell {
+    Gap,
+    Main,
+    Black,
+}
+
+/// What a line shows at a block of the outline of `rect`. Counted from the nearest corner, so every side looks
+/// the same from both ends and corners are always there.
+pub fn line_cell(line: Line, rect: (i32, i32, i32, i32), x: i32, z: i32) -> Cell {
+    let (x1, z1, x2, z2) = rect;
+    let from_corner = if z == z1 || z == z2 { (x - x1).min(x2 - x) } else { (z - z1).min(z2 - z) };
+    match line {
+        Line::Dashed if from_corner % 4 == 3 => Cell::Gap,
+        Line::Dotted if from_corner % 2 == 1 => Cell::Gap,
+        Line::Zebra if from_corner % 2 == 1 => Cell::Black,
+        _ => Cell::Main,
+    }
+}
+
+/// MINEVATES PATCH: full solid blocks whose top can be swapped for glass on the client without changing
+/// collision (a lower or softer block would make the player jitter) or hiding something usable.
+pub fn safe_for_border(block_name: &str) -> bool {
+    let b = short(block_name).to_ascii_lowercase();
+    const UNSAFE: &[&str] = &[
+        "air", "water", "lava", "chest", "barrel", "shulker", "furnace", "smoker", "hopper", "dropper", "dispenser",
+        "slab", "stairs", "carpet", "fence", "wall", "door", "bed", "sign", "torch", "lantern", "leaves", "pane",
+        "bars", "rail", "button", "pressure_plate", "lever", "anvil", "cauldron", "composter", "campfire", "farmland",
+        "dirt_path", "soul_sand", "mud", "honey", "slime", "ice", "magma", "cactus", "cake", "candle", "head", "skull",
+        "pot", "table", "lectern", "grindstone", "stonecutter", "bell", "chain", "rod", "egg", "coral", "pickle",
+        "scaffolding", "azalea", "dripleaf", "dripstone", "amethyst_cluster", "amethyst_bud", "conduit", "beacon", "portal", "spawner",
+        "sensor", "shrieker", "daylight_detector", "repeater", "comparator", "piston", "bamboo", "powder_snow",
+    ];
+    b != "snow" && (b == "bedrock" || !UNSAFE.iter().any(|u| b.contains(u)))
 }
 
 /// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
@@ -1035,6 +1151,7 @@ mod tests {
         assert_eq!(partial.refresh_seconds, 1);
         assert_eq!(partial.adjacent_margin, 4);
         assert!(!partial.center_markers);
+        assert!(!partial.border_blocks && !partial.border_always);
 
         let clamped = Config { view_radius: 4, max_particles: 5, refresh_seconds: 99, adjacent_margin: 99, ..Config::default() }.cleaned();
         assert_eq!(clamped.view_radius, 8);
@@ -1130,5 +1247,64 @@ mod tests {
         assert_eq!(big_cl.direct_level_of("stranger", "stranger"), 0);
         assert_eq!(big_cl.public_level(), ACCESS);
         assert_eq!(big_cl.level_of("stranger", "stranger"), ACCESS);
+    }
+
+    #[test]
+    fn max_text_is_one_fact_per_line() {
+        let ms = MaxSquare { radius: 10, side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
+        let text = max_fits_text(&ms, Some("Eve"), "CamiloBR", 12_379);
+        assert_eq!(text.lines().count(), 5);
+        assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("12.379") && text.contains("11.938"));
+        assert!(text.contains("|/claim confirmar]]") && text.contains("|/claim cancelar]]"));
+        assert!(max_fits_text(&ms, Some("camilobr"), "CamiloBR", 500).contains("outro terreno seu"));
+        assert!(max_fits_text(&ms, None, "CamiloBR", 500).contains("seu saldo"));
+        assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));
+        assert_eq!(unmark("a [[&b[SIM]|/x y]] b [[c|/d]]"), "a &b[SIM] b c");
+        assert_eq!(unmark("sem botao"), "sem botao");
+    }
+
+    #[test]
+    fn typed_size_is_the_size() {
+        for n in [1, 10, 11, 50, 51, MAX_SIDE] {
+            let ((x1, z1), (x2, z2)) = square_around(7, -8, n);
+            assert_eq!((x2 - x1 + 1, z2 - z1 + 1), (n, n));
+            assert!(x1 <= 7 && 7 <= x2 && z1 <= -8 && -8 <= z2);
+        }
+        assert_eq!(square_around(0, 0, 11), ((-5, -5), (5, 5)));
+    }
+
+    #[test]
+    fn each_line_has_its_own_drawing() {
+        let rect = (2, 2, 12, 12);
+        let side = |line, at: fn(i32) -> (i32, i32)| -> String {
+            (2..=12)
+                .map(|i| match line_cell(line, rect, at(i).0, at(i).1) {
+                    Cell::Main => '#',
+                    Cell::Black => 'x',
+                    Cell::Gap => '.',
+                })
+                .collect()
+        };
+        for at in [(|i| (i, 2)) as fn(i32) -> (i32, i32), |i| (i, 12), |i| (2, i), |i| (12, i)] {
+            assert_eq!(side(Line::Solid, at), "###########");
+            assert_eq!(side(Line::Dashed, at), "###.###.###");
+            assert_eq!(side(Line::Dotted, at), "#.#.#.#.#.#");
+            assert_eq!(side(Line::Zebra, at), "#x#x#x#x#x#");
+        }
+    }
+
+    #[test]
+    fn glass_border_is_continuous_and_skips_odd_blocks() {
+        // step 1 = every block of the perimeter, each once
+        let pts = outline_rect(2, 2, 12, 12, 1, Some((0, 0)), 32, 320);
+        let unique: std::collections::HashSet<_> = pts.iter().map(|p| (p.0, p.1)).collect();
+        assert_eq!((pts.len(), unique.len()), (40, 40));
+        assert_eq!(pts.iter().filter(|p| p.2).count(), 4);
+        for ok in ["minecraft:grass_block", "stone", "sand", "bedrock", "snow_block", "oak_planks"] {
+            assert!(safe_for_border(ok), "{ok}");
+        }
+        for bad in ["air", "water", "chest", "oak_slab", "farmland", "dirt_path", "soul_sand", "snow", "oak_leaves"] {
+            assert!(!safe_for_border(bad), "{bad}");
+        }
     }
 }

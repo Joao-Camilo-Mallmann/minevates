@@ -26,12 +26,21 @@ pub(super) const PLAYER_VERBS: &[&str] = &[
 ];
 pub(super) const ADMIN_VERBS: &[&str] = &["deleteclaim", "ignoreclaims", "adjustclaimblocks", "transferclaim"];
 
+/// MINEVATES PATCH: the claim `/claim max` is showing on the ground, waiting for `/claim confirmar`.
+pub(super) struct Pending {
+    pub(super) dim: String,
+    /// x1, z1, x2, z2
+    pub(super) rect: (i32, i32, i32, i32),
+    pub(super) until: u64,
+}
+
 /// What a player is doing with the claim tool, and the marker blocks they are being shown.
 #[derive(Default)]
 pub(super) struct Session {
     pub(super) first: Option<(String, i32, i32)>,
     /// Claim being resized and the corner that stays.
     pub(super) resize: Option<(u64, (i32, i32))>,
+    pub(super) pending: Option<Pending>,
     /// MINEVATES PATCH: claim IDs pinned for 20 s after explicit actions (`/claim`, `/claiminfo`, stick).
     pub(super) pinned: HashMap<u64, u64>,
     /// MINEVATES PATCH: optional client-side center marker blocks (only populated when `center-markers = true`).
@@ -39,7 +48,12 @@ pub(super) struct Session {
     /// MINEVATES PATCH: suppress re-sending a broken/clicked center block for a few seconds.
     pub(super) suppressed_centers: HashMap<(i32, i32, i32), u64>,
     /// MINEVATES PATCH: manual `/claim ver` toggle to keep nearby claim radar active without holding the shovel.
-    pub(super) radar_on: bool,
+    /// `None` = the player never chose, `border-always` decides.
+    pub(super) radar_on: Option<bool>,
+    /// MINEVATES PATCH: where the player was on the last tick, and when to send every border block again: after
+    /// joining or a teleport the client drops blocks of chunks it does not have yet.
+    pub(super) last_pos: Option<(String, i32, i32)>,
+    pub(super) resend_at: u64,
     /// MINEVATES PATCH: last claim id the player stood in, for enter/leave action bar notices.
     pub(super) last_claim: Option<u64>,
     pub(super) last_click: Option<((i32, i32, i32), u64)>,
@@ -48,6 +62,8 @@ pub(super) struct Session {
     pub(super) last_max_at: u64,
     pub(super) last_bar: (String, u64),
     pub(super) last_deny_at: u64,
+    /// MINEVATES PATCH: what the debug log last said: claim stood in, claims drawn, glass on.
+    pub(super) debug_seen: (Option<u64>, usize, bool),
     /// MINEVATES PATCH: cached `max_square_radius` per `(dim, x, z, free, book_version)` to skip scans when standing still.
     pub(super) last_max_sq: Option<(String, i32, i32, i64, u64, Result<land::MaxSquare, Problem>)>,
 }
@@ -70,6 +86,15 @@ pub(super) struct State {
     pub(super) mark_clan: u16,
     pub(super) mark_other: u16,
     pub(super) mark_preview: u16,
+    /// MINEVATES PATCH: `(edge, corner)` block states of the glass borders: mine, clan, trusted, other, valid and invalid preview.
+    pub(super) border_ids: [(u16, u16); 6],
+    /// MINEVATES PATCH: 10-second cache of the ground a glass border replaces, and whether the block below it
+    /// is solid too (`None` = leave that column alone).
+    pub(super) border_y_cache: HashMap<String, HashMap<(i32, i32), (Option<(i32, bool)>, u64)>>,
+    /// MINEVATES PATCH: light shown under the glass: over bare dirt its colour looks muddy, and at night it is lost.
+    pub(super) border_base: u16,
+    /// MINEVATES PATCH: the dark half of a zebra line.
+    pub(super) border_black: u16,
     /// MINEVATES PATCH: short-lived cache of `get_top_block_y` per `dim -> (x, z)` when `center_markers = true`.
     pub(super) top_y_cache: HashMap<String, HashMap<(i32, i32), (i32, u64)>>,
     /// Player key to (clan tag, asked at this second), from the Clans plugin.
@@ -85,6 +110,12 @@ pub(super) fn try_lock() -> Option<std::sync::MutexGuard<'static, Option<State>>
         Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
         Err(std::sync::TryLockError::WouldBlock) => None,
     }
+}
+
+/// MINEVATES PATCH: why the plugin did something, for a server started with `RUST_LOG=debug`.
+/// Only on actions and changes, never on every tick.
+pub(super) fn debug(message: &str) {
+    c::log_debug(&format!("claims: {message}"));
 }
 
 pub(super) fn key(p: &Player) -> String {
@@ -218,6 +249,11 @@ impl Plugin for Claims {
             mark_clan: id_of("blue_concrete"),
             mark_other: id_of("orange_concrete"),
             mark_preview: id_of("yellow_concrete"),
+            border_ids: ["light_blue", "blue", "yellow", "orange", "white", "black"]
+                .map(|color| (id_of(&format!("{color}_stained_glass")), id_of(&format!("{color}_concrete")))),
+            border_y_cache: HashMap::new(),
+            border_base: id_of("sea_lantern"),
+            border_black: id_of("black_concrete"),
             top_y_cache: HashMap::new(),
             clans: HashMap::new(),
         });
@@ -261,8 +297,15 @@ impl Plugin for Claims {
         serde_json::to_vec(&answer).map_err(|e| e.to_string())
     }
 
-    fn on_unload(&self, _context: Context) -> Result<(), String> {
+    fn on_unload(&self, context: Context) -> Result<(), String> {
+        let players = context.get_server().get_all_players();
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+            // MINEVATES PATCH: a reloaded plugin does not know these blocks, they would stay on the screen
+            for p in &players {
+                if let Some(session) = st.sessions.get_mut(&key(p)) {
+                    visual::clear_center_marks(p, session);
+                }
+            }
             save(st);
         }
         c::remove_file("status.json");

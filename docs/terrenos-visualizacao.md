@@ -7,43 +7,57 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 ## O que mudou para quem joga
 
 1. **Pá de Terreno exclusiva (`/claim pa`):** agora existe uma pá de ouro própria só para terrenos, indestrutível e que não quebra blocos nem dá dano.
-2. **Bordas *outlined* de 3 blocos (só você vê):** ao segurar a Pá de Terreno (ou ligar manualmente com `/claim ver`), as bordas e os cantos dos terrenos próximos aparecem em uma parede de partículas de **3 blocos de altura** (`Y-1`, `Y`, `Y+1` na sua camada) com formatos e cores distintos — ninguém mais vê o que aparece para você.
-3. **Proximidade adjacente (atual + vizinhos até 4 blocos):** para evitar poluição e lag em áreas com muitos terrenos, ao segurar a Pá de Terreno ou ativar `/claim ver`, você vê apenas o terreno onde está e os vizinhos diretamente adjacentes (até 4 blocos); em área livre, mostra apenas terrenos bem próximos (até 16 blocos), emitindo as partículas de forma contínua e suave (sem rajadas e sem piscar).
+2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, desligue com `/claim ver`.
+3. **O que aparece:** o terreno onde você está, inteiro (até onde os chunks estão carregados), e os vizinhos a até 4 blocos; em área livre, os terrenos a até 16 blocos.
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
-5. **Tamanho máximo respeitando vizinhos (`/claim max`):** mostra qual é o maior `/claim <raio>` possível no lugar onde você está, já descontando vizinhos próximos e seu saldo de blocos.
+5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois de `/claim confirmar` (ou do botão no chat).
 6. **Barra de ação com dono e clã:** ao entrar em um terreno, a barra acima dos corações mostra quem é o dono, a tag do clã e se o terreno é seu, do seu clã, de amigo ou de outro jogador.
-7. **Autocomplete no Tab:** digitar `/claim `, `/claims `, `/trust ` ou `/untrust ` e apertar `Tab` completa os subcomandos e opções automaticamente.
+7. **Autocomplete no Tab:** `/claim` sozinho mostra o menu, com botões clicáveis. Digitar `/claim `, `/claims `, `/trust ` ou `/untrust ` e apertar `Tab` completa os subcomandos e opções automaticamente.
 
 ---
 
 ## Cores e formatos (acessível para daltônicos)
 
-Para não depender apenas de cor, cada relação usa uma combinação distinta de **formato de partícula**, **paleta azul/dourado/laranja** e **rótulo na barra de ação** (sem bloco central, mantendo foco nas extremidades):
+Cada tipo de terreno tem um **desenho de linha** próprio, para dar para reconhecer sem enxergar a cor. A cor e o rótulo na barra de ação reforçam. Vale para todo mundo, sem modo especial para ligar:
 
-| Situação | Borda (3 blocos `Y-1..Y+1`) | Cantos (pilar 3 blocos) | Barra de ação |
+| Situação | Desenho | Cor | Barra de ação |
 |---|---|---|---|
-| **Seu terreno** | Brilho ciano (`Glow`) | Pilar branco (`EndRod`) | `[Seu] Seu terreno` |
-| **Mesmo clã** | Chama azul (`SoulFireFlame`) | Corações (`Heart`) | `[Cla TAG] Terreno de <dono>` |
-| **Amigo (`/trust`)** | Estrela dourada (`WaxOn`) | Brilho mágico (`EnchantedHit`) | `[Amigo] Terreno de <dono>` |
-| **Terreno de outro jogador** | Chama laranja (`Flame`) | Alerta (`AngryVillager`) | `[Outro] Terreno de <dono>` (ou `(acesso)` se `public`) |
-| **Prévia válida** (pode criar/aumentar) | Floco branco (`Snowflake`) | Pilar branco (`EndRod`) | `Previa: ... \| OK` |
-| **Prévia inválida** (invade vizinho, pequena demais ou sem saldo) | Fumaça (`Smoke`) | Alerta (`AngryVillager`) | `Previa: ... \| <motivo>` |
+| **Seu terreno** | `■■■■■■■■` inteira | Azul-claro | `[Seu] Seu terreno` |
+| **Mesmo clã** | `■■■ ■■■` tracejada | Azul-escuro | `[Cla TAG] Terreno de <dono>` |
+| **Amigo (`/claim amigo`)** | `■ ■ ■ ■` pontilhada | Amarelo | `[Amigo] Terreno de <dono>` |
+| **Terreno de outro jogador** | `■□■□■□■□` zebrada, sem falhas | Laranja e preto | `[Outro] Terreno de <dono>` (ou `(acesso)` se `public`) |
+| **Prévia válida** | `■■■■■■■■` inteira | Branco | `Previa: ... \| OK` |
+| **Prévia inválida** (invade vizinho, pequena demais ou sem saldo) | `■ ■ ■ ■` pontilhada | Preto | `Previa: ... \| <motivo>` |
+
+Nas falhas aparece o chão de verdade, que pode ser quebrado por quem tem permissão.
+
+Com `border-blocks = false` voltam as bordas de partículas, com formatos diferentes por relação.
 
 - **Membros do mesmo clã:** terrenos de colegas do mesmo clã já aparecem automaticamente na categoria de clã (visualmente diferenciados e identificados na barra de ação). A permissão de construir ou abrir baús continua dependendo do `/trust clan`.
-- **Altura automática (`Y-1`, `Y`, `Y+1`):** as paredes acompanham a sua altura em qualquer lugar — inclusive em morros, árvores, água ou cavernas.
-- **E o graveto?** O graveto (`stick`) continua funcionando como antes: clique direito em um bloco para ver no chat de quem é o terreno e acender as partículas dele por 20 segundos.
+- **Debaixo da terra:** a linha fica na superfície, então a mais de 8 blocos de profundidade ela não aparece; a barra de ação continua dizendo de quem é o terreno.
+- **E o graveto?** O graveto (`stick`) continua funcionando como antes: clique direito em um bloco para ver no chat de quem é o terreno e acender a linha dele por 20 segundos.
 
 ---
 
 ## Como usar no dia a dia
 
 1. **Pegar a ferramenta:** deixe a **mão principal vazia** e digite `/claim pa` (também aceita `/claim ferramenta`).
-2. **Ver os terrenos ao redor:** basta segurar a Pá de Terreno na mão ou ligar manualmente com `/claim ver` (digite `/claim ver` novamente para desligar). A barra acima dos corações mostra se o local está livre, qual o maior `/claim <raio>` que cabe ali e quantos blocos você ainda tem.
+2. **Ver os terrenos ao redor:** basta segurar a Pá de Terreno na mão ou ligar manualmente com `/claim ver` (digite `/claim ver` novamente para desligar). A barra acima dos corações mostra se o local está livre, qual o maior terreno que cabe ali e quantos blocos você ainda tem.
 3. **Criar um terreno:**
-   - Jeito rápido: pare no centro da área e use `/claim` (11×11) ou `/claim <raio>`.
+   - Jeito rápido: pare no centro da área e use `/claim max`, ou `/claim criar <tamanho>` (`/claim criar 20` faz 20×20; antes o número era o raio).
    - Com a pá: clique direito no 1º canto, caminhe vendo a prévia ao vivo e clique direito no canto oposto.
    - Quer desistir no meio? Clique direito de novo no 1º canto ou digite `/claim cancelar`.
 4. **Aumentar ou diminuir um terreno:** clique direito exatamente em um dos cantos do seu terreno, ande até a nova posição (acompanhando a prévia) e clique direito para confirmar.
+
+5. **Outros comandos** (os antigos, como `/trust` e `/abandonclaim`, continuam funcionando):
+
+| Comando | O que faz |
+|---|---|
+| `/claim info` | De quem é o terreno e quem pode mexer |
+| `/claim lista` | Seus terrenos e seu saldo |
+| `/claim amigo <nome>` | Deixa construir (`bau` ou `porta` no fim limita a baús ou portas) |
+| `/claim remover <nome>` | Tira a permissão (`todos` tira de todo mundo) |
+| `/claim apagar` | Apaga o terreno onde você está, depois de confirmar |
 
 ---
 
@@ -63,6 +77,8 @@ Para não depender apenas de cor, cada relação usa uma combinação distinta d
 - `max-particles = 100` — orçamento máximo de pacotes de partículas por jogador por ciclo completo.
 - `refresh-seconds = 1` — duração em segundos (1 a 4) de um ciclo completo fatiado a cada 0,5 s.
 - `adjacent-margin = 4` — distância máxima (em blocos) a partir das bordas do terreno atual para exibir vizinhos adjacentes.
+- `border-blocks = true` — linha de vidro no chão, sem partículas. Com `false`, as bordas voltam a ser de partículas.
+- `border-always = false` — com `true`, as linhas já começam ligadas para todo mundo; `/claim ver` desliga.
 - `center-markers = false` — marcador visual opcional no centro de cada terreno (desligado por padrão para preservar FPS e evitar desync/confusão no meio da base).
 
 ---

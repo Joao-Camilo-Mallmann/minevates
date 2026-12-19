@@ -31,3 +31,8 @@ max-particles = 100
 refresh-seconds = 1
 adjacent-margin = 4
 center-markers = false
+# Bordas como linha de vidro colorido no chao, com uma luz embaixo e concreto nos cantos. So quem olha ve;
+# o bloco real nao muda nem quebra enquanto a linha aparece. Sem particulas. false = bordas so de particulas.
+border-blocks = true
+# true = as linhas ja comecam ligadas para todo mundo, sem pa nem comando (/claim ver desliga).
+border-always = false

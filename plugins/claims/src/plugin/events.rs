@@ -17,30 +17,63 @@ use super::tool::{
     has_exclusive_shovel, held, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
     offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
-use super::visual::{clear_center_marks, reset_center_at, show};
-use super::{NS, PREFIX, describe, key, now_ms, same_clan, tr, try_lock};
+use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
+use super::{NS, PREFIX, debug, describe, key, now_ms, same_clan, tr, try_lock};
 
 fn deny(p: &Player, th: bool, owner: &str) {
     c::action_bar(p, &format!("&c{} {owner}", tr(th, "ที่นี่เป็นที่ดินของ", "Este Terreno pertence a")));
 }
 
+/// MINEVATES PATCH: a border on display is only drawn for its viewer, and the block behind it must not break.
+/// The glass comes back by itself after the server answers the click with the real block.
+fn border_blocks_dig(server: &Server, p: &Player, pos: (i32, i32, i32)) -> bool {
+    if !touch_border(server, p, pos) {
+        return false;
+    }
+    if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+        st.sessions.entry(key(p)).or_default().last_deny_at = c::now_secs();
+    }
+    c::action_bar(p, "&eA linha do terreno nao quebra enquanto esta aparecendo");
+    debug(&format!("{}: quebra bloqueada na linha do terreno em {},{},{}", p.get_name(), pos.0, pos.1, pos.2));
+    true
+}
+
+fn level_name(level: u8) -> &'static str {
+    match level {
+        0 => "nada",
+        land::ACCESS => "acesso",
+        land::CONTAINER => "bau",
+        land::BUILD => "construir",
+        _ => "dono",
+    }
+}
+
 /// May this player do something needing `need` at this column? Says why not.
 fn may(p: &Player, x: i32, z: i32, need: u8) -> bool {
     // MINEVATES PATCH: fail closed if the state lock is busy.
-    let Some(guard) = try_lock() else { return false };
+    let Some(guard) = try_lock() else {
+        debug(&format!("{} BLOQUEADO em {x},{z}: estado do plugin ocupado", p.get_name()));
+        return false;
+    };
     let Some(st) = guard.as_ref() else { return true };
     let dim = p.get_world().get_dimension();
     let Some(cl) = st.book.at(&dim, x, z) else { return true };
     let k = key(p);
-    if st.ignoring.contains(&k) || cl.level_of(&k, &p.get_name().to_lowercase()) >= need {
+    let name = p.get_name();
+    let level = cl.level_of(&k, &name.to_lowercase());
+    let about = format!("{name} em {x},{z}: terreno #{} de {}, precisa de {}, tem {}", cl.id, cl.owner_name, level_name(need), level_name(level));
+    if st.ignoring.contains(&k) || level >= need {
+        debug(&format!("liberado {about}{}", if level >= need { "" } else { " (admin ignorando terrenos)" }));
         return true;
     }
     let (owner, owner_name, clan_level) = (cl.owner.clone(), cl.owner_name.clone(), cl.trust.get(land::CLAN).copied().unwrap_or(0));
     let mut guard = guard;
     let Some(st) = guard.as_mut() else { return false };
     if clan_level >= need && same_clan(st, &k, &owner) {
+        debug(&format!("liberado {about} (pelo cla)"));
         return true;
     }
+    debug(&format!("BLOQUEADO {about}"));
     let th = st.cfg.thai();
     st.sessions.entry(k).or_default().last_deny_at = c::now_secs();
     deny(p, th, &owner_name);
@@ -68,13 +101,18 @@ macro_rules! needs_build {
 
 struct OnBreak;
 impl EventHandler<BlockBreakEvent> for OnBreak {
-    fn handle(&self, _server: Server, mut e: Data<BlockBreakEvent>) -> Data<BlockBreakEvent> {
+    fn handle(&self, server: Server, mut e: Data<BlockBreakEvent>) -> Data<BlockBreakEvent> {
         // MINEVATES PATCH: the dedicated claim shovel never breaks blocks, and breaking an optional fake center marker resyncs it.
         if let Some(p) = e.player.as_ref() {
+            if border_blocks_dig(&server, p, (e.block_pos.x, e.block_pos.y, e.block_pos.z)) {
+                e.cancelled = true;
+                return e;
+            }
             reset_center_at(p, (e.block_pos.x, e.block_pos.y, e.block_pos.z));
             if holding_exclusive_shovel(p) {
                 e.cancelled = true;
                 c::action_bar(p, "&7A Pa de Terreno nao quebra blocos");
+                debug(&format!("{}: quebra bloqueada, esta com a Pa de Terreno", p.get_name()));
                 return e;
             }
             if !may(p, e.block_pos.x, e.block_pos.z, land::BUILD) {
@@ -93,9 +131,20 @@ needs_build!(OnSpawnEgg, CreatureSpawnEvent, |e| e.player.as_ref(), |e| (e.posit
 
 struct OnInteract;
 impl EventHandler<PlayerInteractEvent> for OnInteract {
-    fn handle(&self, _server: Server, mut e: Data<PlayerInteractEvent>) -> Data<PlayerInteractEvent> {
+    fn handle(&self, server: Server, mut e: Data<PlayerInteractEvent>) -> Data<PlayerInteractEvent> {
         // MINEVATES PATCH: block vanilla shovel actions without breaking mining/eating when held in offhand.
         let p = &e.player;
+        if let Some(at) = &e.clicked_pos {
+            let pos = (at.x, at.y, at.z);
+            if matches!(e.action, InteractAction::LeftClickBlock) {
+                if border_blocks_dig(&server, p, pos) {
+                    e.cancelled = true;
+                    return e;
+                }
+            } else {
+                touch_border(&server, p, pos);
+            }
+        }
         let main_ex = holding_exclusive_shovel(p);
         let off_ex = offhand_exclusive_shovel(p);
         if main_ex && !matches!(e.action, InteractAction::RightClickBlock) {
@@ -176,6 +225,7 @@ struct OnEntityExplode;
 impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
     fn handle(&self, _server: Server, mut e: Data<EntityExplodeEvent>) -> Data<EntityExplodeEvent> {
         if blast_blocked(e.position.0.floor() as i32, e.position.2.floor() as i32) {
+            debug(&format!("explosao bloqueada perto de terreno em {:.0},{:.0}", e.position.0, e.position.2));
             e.cancelled = true;
         }
         e
@@ -186,6 +236,7 @@ struct OnBlockExplode;
 impl EventHandler<BlockExplodeEvent> for OnBlockExplode {
     fn handle(&self, _server: Server, mut e: Data<BlockExplodeEvent>) -> Data<BlockExplodeEvent> {
         if blast_blocked(e.block_pos.x, e.block_pos.z) {
+            debug(&format!("explosao bloqueada perto de terreno em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
         e
@@ -214,6 +265,7 @@ impl EventHandler<BlockFromToEvent> for OnFlow {
             }
             let source = world.get_block(BlockPos { x: e.from_pos.x, y: e.from_pos.y, z: e.from_pos.z }).name;
             if source.contains("water") || source.contains("lava") {
+                debug(&format!("liquido bloqueado na borda: {},{} -> {},{}", from.0, from.1, to.0, to.1));
                 e.cancelled = true;
                 break;
             }
@@ -233,6 +285,7 @@ struct OnPistonOut;
 impl EventHandler<BlockPistonExtendEvent> for OnPistonOut {
     fn handle(&self, _server: Server, mut e: Data<BlockPistonExtendEvent>) -> Data<BlockPistonExtendEvent> {
         if piston_blocked(e.block_pos.x, e.block_pos.z) {
+            debug(&format!("pistao bloqueado perto de terreno em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
         e
@@ -243,6 +296,7 @@ struct OnPistonIn;
 impl EventHandler<BlockPistonRetractEvent> for OnPistonIn {
     fn handle(&self, _server: Server, mut e: Data<BlockPistonRetractEvent>) -> Data<BlockPistonRetractEvent> {
         if piston_blocked(e.block_pos.x, e.block_pos.z) {
+            debug(&format!("pistao bloqueado perto de terreno em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
         e
@@ -255,6 +309,7 @@ impl EventHandler<BlockBurnEvent> for OnBurn {
         let Some(guard) = try_lock() else { return e };
         let Some(st) = guard.as_ref() else { return e };
         if st.cfg.protect_fire && !st.book.claims.is_empty() && st.book.at(&e.target_world.get_dimension(), e.block_pos.x, e.block_pos.z).is_some() {
+            debug(&format!("fogo impedido de queimar em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
         e
@@ -275,6 +330,7 @@ impl EventHandler<BlockSpreadEvent> for OnSpread {
         if target.is_some() && target != st.book.at_id(&dim, e.source_pos.x, e.source_pos.z) {
             let source = e.target_world.get_block(BlockPos { x: e.source_pos.x, y: e.source_pos.y, z: e.source_pos.z }).name;
             if source.contains("fire") {
+                debug(&format!("fogo impedido de entrar no terreno em {},{}", e.target_pos.x, e.target_pos.z));
                 e.cancelled = true;
             }
         }
@@ -301,6 +357,7 @@ impl EventHandler<EntityDamageByEntityEvent> for OnHit {
             if holding_exclusive_shovel(attacker) {
                 e.cancelled = true;
                 c::action_bar(attacker, "&7A Pa de Terreno nao causa dano");
+                debug(&format!("{}: dano bloqueado, esta com a Pa de Terreno", attacker.get_name()));
                 return e;
             }
         }
@@ -323,6 +380,7 @@ impl EventHandler<EntityDamageByEntityEvent> for OnHit {
             let on_claim = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.book.at(&dim, pos.0.floor() as i32, pos.2.floor() as i32).is_some());
             if on_claim {
                 e.cancelled = true;
+                debug(&format!("PVP bloqueado em terreno: {} contra {}", attacker.get_name(), victim.get_name()));
                 let th = try_lock().as_ref().and_then(|g| g.as_ref()).is_none_or(|st| st.cfg.thai());
                 c::action_bar(attacker, tr(th, "&cในที่ดินที่มีเจ้าของ ผู้เล่นทำร้ายกันไม่ได้", "&cProibido lutar em Terreno com dono"));
             }
@@ -431,6 +489,12 @@ impl EventHandler<PlayerDropItemEvent> for OnDrop {
             && (holding_exclusive_shovel(&e.player) || (!holding_plain_golden_shovel(&e.player) && has_exclusive_shovel(&e.player)))
         {
             e.cancelled = true;
+            debug(&format!("{}: drop da Pa de Terreno bloqueado, item reenviado ao jogo", e.player.get_name()));
+            // The client already took it out of the hand when Q was pressed and the server does not say it stayed
+            let slot = e.player.get_selected_slot();
+            if let Some(stack) = e.player.get_inventory_item(slot) {
+                e.player.set_inventory_item(slot, Some(stack));
+            }
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
         }
         e
@@ -461,6 +525,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
         } else if e.window_type.is_some() {
             e.cancelled = true;
+            debug(&format!("{}: clique com a Pa de Terreno em outro inventario bloqueado", e.player.get_name()));
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser guardada ou derretida");
         }
         e

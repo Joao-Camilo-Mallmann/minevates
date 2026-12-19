@@ -12,13 +12,13 @@ c "adjustclaimblocks Bob 10000"
 c "adjustclaimblocks Eve 10000"
 
 # Cada bot cria 2 terrenos (6 no total, dentro do raio) e valida /claim ver ligado -> desligado -> /claim pa.
-MCBOT_META=1 bot Alice "wait 4; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 4; cmd claim 5; wait 8; cmd claim 5; wait 16; cmd claim ver; wait 4; counts; cmd claim ver; wait 3; counts; slot 0; cmd claim pa; wait 2; drop; wait 2; counts; wait 2; quit"
+MCBOT_META=1 bot Alice "wait 4; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 4; cmd claim 11; wait 8; cmd claim 11; wait 16; cmd claim ver; wait 4; counts; cmd claim ver; wait 3; counts; slot 0; cmd claim pa; wait 2; drop; wait 2; counts; wait 2; quit"
 c "op Alice"; c "tp Alice 0.5 120 -20.5"; c "gamemode creative Alice"
 
-bot Bob "wait 10; cmd clan join MVT; wait 2; cmd claim 5; wait 8; cmd claim 5; wait 12; dig 0 119 -20; wait 25; quit"
+bot Bob "wait 10; cmd clan join MVT; wait 2; cmd claim 11; wait 8; cmd claim 11; wait 12; dig 0 119 -20; wait 25; quit"
 c "op Bob"; c "tp Bob 20.5 120 0.5"; c "gamemode creative Bob"
 
-bot Eve "wait 10; cmd claim 5; wait 8; cmd claim 5; wait 35; quit"
+bot Eve "wait 10; cmd claim 11; wait 8; cmd claim 11; wait 35; quit"
 c "op Eve"; c "tp Eve 40.5 120 0.5"; c "gamemode creative Eve"
 
 # Segunda leva de terrenos (2o terreno de cada bot) apos 15 s
@@ -41,10 +41,10 @@ sleep 26
 
 confere "action bar mostra cla MVT e dono Bob" grep -qE "\[Cla .*MVT.*\]" "$W/Alice.log"
 confere "action bar mostra Outro e dona Eve" grep -qE "\[Outro\].*Eve" "$W/Alice.log"
-confere "comando /claim ver liga e desliga" grep -q "Visualizacao de terrenos ligada" "$W/Alice.log"
-confere "comando /claim ver desliga" grep -q "Visualizacao de terrenos desligada" "$W/Alice.log"
-confere "particulas smooth enviadas com /claim ver ligado" grep -qE "COUNTS .*particles=[1-9]" "$W/Alice.log"
-confere "sem particulas apos /claim ver desligado" bash -c 'line=$(grep "COUNTS " "$1" | sed -n "2p"); [ -n "$line" ] && ! echo "$line" | grep -q "particles="' _ "$W/Alice.log"
+confere "comando /claim ver liga e desliga" grep -q "Linhas dos terrenos ligadas" "$W/Alice.log"
+confere "comando /claim ver desliga" grep -q "Linhas dos terrenos desligadas" "$W/Alice.log"
+confere "linhas de vidro enviadas com /claim ver ligado" grep -qE "COUNTS .*block_update=[1-9]" "$W/Alice.log"
+confere "sem particulas: a borda e so de blocos" bash -c '! grep "COUNTS " "$1" | grep -q "particles="' _ "$W/Alice.log"
 confere "Bob do cla nao quebra no terreno da Alice sem /trust clan (ao alcance)" bloco "0 119 -20" minecraft:stone
 confere "Pa de Terreno entregue por /claim pa" grep -q "Pa de Terreno" "$W/Alice.log"
 confere "Pa de Terreno bloqueada para drop" grep -q "nao pode ser dropada" "$W/Alice.log"
