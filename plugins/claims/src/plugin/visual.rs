@@ -9,7 +9,7 @@ use pumpkin_plugin_api::wit::pumpkin::plugin::particles::Particle;
 use pumpkin_plugin_api::world::World;
 use pumpkin_plugin_api::Server;
 
-use crate::land::{self, Claim, Problem};
+use crate::land::{self, Claim, Ground, Problem};
 
 use super::tool::is_holding_claim_tool;
 use super::{Session, State, clan_tag, free, key, same_clan, save, short_problem, tr, try_lock};
@@ -168,47 +168,133 @@ fn border_index(rel: Relation) -> usize {
 /// the ground, over a light so the colour stays clean and shows at night. Only full blocks are replaced, so what the player
 /// walks on keeps its shape.
 #[allow(clippy::too_many_arguments)]
-fn border_rect(st: &mut State, world: &World, dim: &str, rect: (i32, i32, i32, i32), at: (i32, i32), dist: i32, now: u64, kind: usize, out: &mut HashMap<(i32, i32, i32), u16>) {
-    let (edge, corner) = st.border_ids[kind];
+fn border_rect(st: &mut State, world: &World, dim: &str, rect: (i32, i32, i32, i32), at: (i32, i32), dist: i32, now: u64, kind: usize, scans: &mut usize, out: &mut HashMap<(i32, i32, i32), u16>) {
+    let (edge, corner, carpet) = st.border_ids[kind];
     if edge == 0 || corner == 0 {
         return;
     }
+    let black_carpet = st.border_ids[BORDER_PREVIEW_BAD].2;
     let floor = world.get_min_y();
     for (x, z, is_corner) in land::outline_rect(rect.0, rect.1, rect.2, rect.3, 1, Some(at), dist, MAX_BORDER_BLOCKS / 2) {
         if out.len() >= MAX_BORDER_BLOCKS {
             return;
         }
-        let block = match land::line_cell(BORDER_LINES[kind], rect, x, z) {
-            land::Cell::Gap => continue,
-            land::Cell::Black => st.border_black,
+        let cell = land::line_cell(BORDER_LINES[kind], rect, x, z);
+        if cell == land::Cell::Gap {
+            continue;
+        }
+        let Some((y, surface)) = column(st, world, dim, x, z, floor, now, scans) else { continue };
+        let block = match (surface, cell) {
+            (Surface::None, _) => continue,
+            (Surface::Carpet, land::Cell::Black) => black_carpet,
+            (Surface::Carpet, _) => carpet,
+            (_, land::Cell::Black) => st.border_black,
             // Black glass over a light would be grey
-            land::Cell::Main if kind == BORDER_PREVIEW_BAD || is_corner => corner,
-            land::Cell::Main => edge,
+            _ if kind == BORDER_PREVIEW_BAD || is_corner => corner,
+            _ => edge,
         };
-        let cached = st.border_y_cache.get(dim).and_then(|m| m.get(&(x, z))).filter(|(_, until)| *until > now).map(|(y, _)| *y);
-        let ground = cached.unwrap_or_else(|| {
-            let y = world.get_top_block_y(x, z);
-            let solid = |y: i32| y >= floor && land::safe_for_border(&world.get_block(BlockPos { x, y, z }).name);
-            let y = solid(y).then(|| (y, solid(y - 1)));
-            let columns = st.border_y_cache.entry(dim.to_owned()).or_default();
-            if columns.len() >= 8192 {
-                columns.clear();
-            }
-            // Spread the expiry, so a long border is not looked up again all in one tick
-            columns.insert((x, z), (y, now + 10 + ((x ^ z) & 15) as u64));
-            y
-        });
-        if let Some((y, solid_below)) = ground {
-            out.insert((x, y, z), block);
-            if solid_below && block == edge && st.border_base != 0 {
-                out.entry((x, y - 1, z)).or_insert(st.border_base);
-            }
+        if block == 0 {
+            continue;
+        }
+        out.insert((x, y, z), block);
+        if surface == Surface::LitBlock && block == edge && st.border_base != 0 {
+            out.entry((x, y - 1, z)).or_insert(st.border_base);
         }
     }
 }
 
+/// MINEVATES PATCH: what a border may draw in a column, once the ground is found.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) enum Surface {
+    /// Water, a slab, a chest: nothing is drawn, but this is where the ground is.
+    None,
+    /// A full block that glass stands in for.
+    Block,
+    /// The same, with another full block under it for the light.
+    LitBlock,
+    /// One layer of snow: a carpet takes its place.
+    Carpet,
+}
+
+/// The height of the ground in a column and what a border may draw there; `None` = no ground was found (the
+/// chunk is not loaded yet, or there is only void).
+pub(crate) type Column = Option<(i32, Surface)>;
+
+/// MINEVATES PATCH: blocks a border looks through, from the top of a column, before it gives up.
+const COVER_DEPTH: usize = 48;
+/// MINEVATES PATCH: columns one player may have looked at on one tick; the rest of a long border comes on the next.
+const COLUMN_SCANS: usize = 512;
+
+/// MINEVATES PATCH: what a block state means to a border. Asked of the server once per state: the answer never changes.
+fn ground_of(st: &mut State, id: u16) -> Ground {
+    if let Some(&kind) = st.ground_kinds.get(&id) {
+        return kind;
+    }
+    let name = pumpkin_plugin_api::world::get_block_from_state_id(id).map(|b| b.name).unwrap_or_default();
+    let kind = pumpkin_plugin_api::world::get_block_state_by_id(id)
+        .map_or(Ground::Other, |s| land::ground_kind(&name, s.is_air, s.is_liquid, s.collision_shapes.is_empty()));
+    st.ground_kinds.insert(id, kind);
+    kind
+}
+
+/// MINEVATES PATCH: the ground of a column. `get_top_block_y` is the highest block that is not air, and that
+/// is grass, a flower, a layer of snow or the leaves of a tree as often as the ground.
+fn scan_column(st: &mut State, world: &World, x: i32, z: i32, floor: i32) -> Column {
+    let mut y = world.get_top_block_y(x, z);
+    let mut covered = false;
+    for _ in 0..COVER_DEPTH {
+        if y < floor {
+            return None;
+        }
+        let kind = ground_of(st, world.get_block_state_id(BlockPos { x, y, z }));
+        let below = |st: &mut State| if y > floor { ground_of(st, world.get_block_state_id(BlockPos { x, y: y - 1, z })) } else { Ground::Other };
+        match kind {
+            Ground::Cover => {}
+            // Snow that fell on a tree is cover like the leaves under it
+            Ground::Snow if below(st) == Ground::Cover => {}
+            Ground::Snow => return Some((y, Surface::Carpet)),
+            // The top of a trunk, inside its leaves
+            Ground::Log if covered => return Some((y, Surface::None)),
+            Ground::Log | Ground::Safe => {
+                let lit = matches!(below(st), Ground::Safe | Ground::Log);
+                return Some((y, if lit { Surface::LitBlock } else { Surface::Block }));
+            }
+            Ground::Other => return Some((y, Surface::None)),
+        }
+        covered = true;
+        y -= 1;
+    }
+    None
+}
+
+/// MINEVATES PATCH: `scan_column` behind the 10-second cache. With no scans left on this tick an old answer is
+/// good enough, so a line never blinks while it waits its turn.
+#[allow(clippy::too_many_arguments)]
+fn column(st: &mut State, world: &World, dim: &str, x: i32, z: i32, floor: i32, now: u64, scans: &mut usize) -> Column {
+    match st.border_y_cache.get(dim).and_then(|m| m.get(&(x, z))) {
+        Some(&(found, until)) if until > now || *scans == 0 => return found,
+        None if *scans == 0 => return None,
+        _ => {}
+    }
+    *scans -= 1;
+    let found = scan_column(st, world, x, z, floor);
+    let columns = st.border_y_cache.entry(dim.to_owned()).or_default();
+    if columns.len() >= 8192 {
+        columns.clear();
+    }
+    // Spread the expiry, so a long border is not looked up again all in one tick. A chunk that was still
+    // loading is looked at again soon, or the line would wait 10 s after a teleport.
+    let keep = if found.is_some() { 10 + ((x ^ z) & 15) as u64 } else { 2 };
+    columns.insert((x, z), (found, now + keep));
+    found
+}
+
+fn is_carpet(st: &State, id: u16) -> bool {
+    id != 0 && st.border_ids.iter().any(|&(_, _, carpet)| id == carpet)
+}
+
 fn is_border_block(st: &State, id: u16) -> bool {
-    id == st.border_base || id == st.border_black || st.border_ids.iter().any(|&(edge, corner)| id == edge || id == corner)
+    id == st.border_base || id == st.border_black || st.border_ids.iter().any(|&(edge, corner, carpet)| id == edge || id == corner || id == carpet)
 }
 
 /// MINEVATES PATCH: did the player click a border block they are being shown? The server answers such a click
@@ -230,7 +316,13 @@ fn resend_border(server: &Server, k: &str, pos: (i32, i32, i32)) {
     let Some(st) = guard.as_mut() else { return };
     let Some(id) = st.sessions.get(k).and_then(|s| s.center_marks.get(&pos)).copied() else { return };
     let world = p.get_world();
-    if land::safe_for_border(&world.get_block(BlockPos { x: pos.0, y: pos.1, z: pos.2 }).name) {
+    // The carpet stands in for a layer of snow, everything else for a full block
+    let still_there = match ground_of(st, world.get_block_state_id(BlockPos { x: pos.0, y: pos.1, z: pos.2 })) {
+        Ground::Snow => is_carpet(st, id),
+        Ground::Safe | Ground::Log => !is_carpet(st, id),
+        _ => false,
+    };
+    if still_there {
         p.send_block_change(BlockPos { x: pos.0, y: pos.1, z: pos.2 }, id);
         return;
     }
@@ -438,10 +530,19 @@ pub(super) fn on_tick(server: Server) {
             }
             s.pending.as_ref().filter(|q| q.dim == dim).map(|q| q.rect)
         });
-        let glass = st.cfg.border_blocks && (holding_tool || pending.is_some() || !to_draw.is_empty()) && y >= cached_top_y(st, &world, &dim, x, z, now) - 8;
+        let mut scans = COLUMN_SCANS;
+        // MINEVATES PATCH: measured from the ground, not from the leaves of the tree the player stands under
+        let glass = st.cfg.border_blocks && (holding_tool || pending.is_some() || !to_draw.is_empty()) && {
+            let floor = world.get_min_y();
+            let ground = match column(st, &world, &dim, x, z, floor, now, &mut scans) {
+                Some((ground, _)) => ground,
+                None => cached_top_y(st, &world, &dim, x, z, now),
+            };
+            y >= ground - 8
+        };
         if let Some(rect) = pending {
             if glass {
-                border_rect(st, &world, &dim, rect, (x, z), whole_dist, now, BORDER_PREVIEW_OK, &mut border);
+                border_rect(st, &world, &dim, rect, (x, z), whole_dist, now, BORDER_PREVIEW_OK, &mut scans, &mut border);
             } else if budget > 0 {
                 let all_pts = land::outline_rect(rect.0, rect.1, rect.2, rect.3, step, Some((x, z)), particle_dist, budget * total_slices);
                 let pts = land::slice_points(&all_pts, step, slice, total_slices);
@@ -469,7 +570,7 @@ pub(super) fn on_tick(server: Server) {
             if let Some(pv) = preview {
                 if glass {
                     let kind = if pv.problem.is_none() { BORDER_PREVIEW_OK } else { BORDER_PREVIEW_BAD };
-                    border_rect(st, &world, &dim, (pv.x1, pv.z1, pv.x2, pv.z2), (x, z), PARTICLE_RENDER_DIST, now, kind, &mut border);
+                    border_rect(st, &world, &dim, (pv.x1, pv.z1, pv.x2, pv.z2), (x, z), PARTICLE_RENDER_DIST, now, kind, &mut scans, &mut border);
                 }
                 if budget > 0 {
                     let (corner, edge) = if pv.problem.is_none() {
@@ -599,7 +700,7 @@ pub(super) fn on_tick(server: Server) {
             if glass {
                 let mut rect = HashMap::new();
                 let dist = if Some(cl_id) == current_id { whole_dist } else { PARTICLE_RENDER_DIST };
-                border_rect(st, &world, &dim, (cl_x1, cl_z1, cl_x2, cl_z2), (x, z), dist, now, border_index(rel), &mut rect);
+                border_rect(st, &world, &dim, (cl_x1, cl_z1, cl_x2, cl_z2), (x, z), dist, now, border_index(rel), &mut scans, &mut rect);
                 // The preview was drawn first and stays on top
                 for (pos, id) in rect {
                     if border.len() >= MAX_BORDER_BLOCKS {

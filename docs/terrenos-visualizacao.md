@@ -35,6 +35,7 @@ Com `border-blocks = false` voltam as bordas de partículas, com formatos difere
 
 - **Membros do mesmo clã:** terrenos de colegas do mesmo clã já aparecem automaticamente na categoria de clã (visualmente diferenciados e identificados na barra de ação). A permissão de construir ou abrir baús continua dependendo do `/trust clan`.
 - **Debaixo da terra:** a linha fica na superfície, então a mais de 8 blocos de profundidade ela não aparece; a barra de ação continua dizendo de quem é o terreno.
+- **Capim, flor, árvore e neve:** a linha fica no chão de verdade, por baixo de capim, flor, plantação e copa de árvore, e a planta continua lá. Onde há uma camada de neve, a linha vira um tapete colorido no lugar da neve. Em água, laje, baú e plantação (terra arada) a coluna fica sem linha.
 - **E o graveto?** O graveto (`stick`) continua funcionando como antes: clique direito em um bloco para ver no chat de quem é o terreno e acender a linha dele por 20 segundos.
 
 ---
@@ -63,7 +64,7 @@ Com `border-blocks = false` voltam as bordas de partículas, com formatos difere
 
 ## Avisos importantes (para evitar problemas)
 
-- **A Pá de Terreno não serve para mais nada:** ela não quebra blocos, não machuca ninguém, não abre caminho na terra e não apaga fogueira. Na mão esquerda (secundária), ela também não atrapalha você de minerar, comer ou abrir baús com a mão principal.
+- **A Pá de Terreno não serve para mais nada:** ela não quebra blocos, não machuca ninguém, não abre caminho na terra e não apaga fogueira. Na mão esquerda (secundária) ela não faz nada: não mostra linhas nem barra, não marca cantos e não mexe no chão. Também não atrapalha você de minerar, comer ou abrir baús com a mão principal.
 - **Não dá para dropar, guardar nem derreter a pá:** para impedir que alguém pegue várias pás e derreta na fornalha para farmar ouro (ou lote o chão de itens), a pá não pode ser jogada no chão (nem pela tecla `Q` dentro do inventário ou na grade 2×2), some ao morrer (se `keepInventory` estiver desligado) e não pode ser colocada em baús, ender chests, fornalhas, funis ou bigornas. Além disso, o `/claim pa` tem espera de **5 minutos** entre um pedido e outro.
 - **Sem poluição nem lag:** a visualização por proximidade só liga quando você segura a Pá de Terreno (ou ativa `/claim ver`), mostra apenas o terreno atual e os vizinhos adjacentes (ou terrenos até 16 blocos em área livre), atualiza de forma contínua e fatiada por jogador e mostra tudo só para você. Ao guardar a pá (com `/claim ver` desligado), a tela limpa sozinha.
 

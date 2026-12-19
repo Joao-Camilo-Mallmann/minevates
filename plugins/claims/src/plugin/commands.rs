@@ -244,10 +244,10 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 }
                 return vec![match res {
                     Ok(ms) => {
-                        let r = ms.radius;
+                        let ((x1, z1), (x2, z2)) = land::square_around(*x, *z, ms.side);
                         let session = st.sessions.entry(k.clone()).or_default();
                         (session.first, session.resize) = (None, None);
-                        session.pending = Some(Pending { dim: dim.clone(), rect: (x - r, z - r, x + r, z + r), until: now + PENDING_SECS });
+                        session.pending = Some(Pending { dim: dim.clone(), rect: (x1, z1, x2, z2), until: now + PENDING_SECS });
                         land::max_fits_text(&ms, blocker.as_ref().map(|cl| cl.owner_name.as_str()), &me, left)
                     }
                     Err(land::Problem::Overlaps(who)) => {

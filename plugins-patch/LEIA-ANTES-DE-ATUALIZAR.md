@@ -194,6 +194,10 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     tamanho (antes `/claim <n>` era o raio); `/claim max` mostra uma prévia e espera
     `/claim confirmar`; mais `info`, `lista`, `amigo`, `remover`, `apagar`, `ver` e
     `cancelar`. Os comandos antigos (`/trust`, `/abandonclaim`...) continuam.
+  - Mão secundária: o `PlayerInteractEvent` não diz qual mão clicou, então a proteção
+    olha as duas (balde, enxada, isqueiro...). A Pá de Terreno ali não faz nada: se
+    abrir caminho ou apagar fogueira, o bloco volta 2 ticks depois.
+  - A linha procura o chão pela colisão do bloco (passa por capim, folha e neve).
   - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada.
 
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
@@ -206,7 +210,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `e71c86007f88a3404b905595919897bc9d2c2d51c4eea123c5891b88801e5cca`
+  sha256 `6628d0bb353f6b05cc065f9f03c39efbe363146db493b78c04c2069d66cc78b2`
 - `clans-0.10.1-minevates.wasm`
   sha256 `c012382e7be1bdb8951d8f3e4eea44bfe927597692c60e8225fd1dcd0b524f3a`
 - `eventos-minevates.wasm`

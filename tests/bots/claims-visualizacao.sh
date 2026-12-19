@@ -3,10 +3,6 @@
 source "$(dirname "$0")/lib.sh"
 servidor claims clans
 
-# Piso solido plano e limpeza de ar em 2 blocos (< 32.768 blocos cada) ao redor de (0, 120, 0).
-c "fill -50 119 -30 50 119 30 minecraft:stone"
-c "fill -50 120 -30 0 125 30 minecraft:air"
-c "fill 1 120 -30 50 125 30 minecraft:air"
 c "adjustclaimblocks Alice 10000"
 c "adjustclaimblocks Bob 10000"
 c "adjustclaimblocks Eve 10000"
@@ -20,6 +16,15 @@ c "op Bob"; c "tp Bob 20.5 120 0.5"; c "gamemode creative Bob"
 
 bot Eve "wait 10; cmd claim 11; wait 8; cmd claim 11; wait 30; cmd claim; wait 1; cmd claim max; wait 2; cmd claim confirmar; wait 25; quit"
 c "op Eve"; c "tp Eve 40.5 120 0.5"; c "gamemode creative Eve"
+
+# Piso solido plano e limpeza de ar em 2 blocos (< 32.768 blocos cada) ao redor de (0, 120, 0).
+# So depois que os bots entram: chunk sem jogador por perto nao carrega.
+c "fill -50 119 -30 50 119 30 minecraft:stone"
+c "fill -50 120 -30 0 125 30 minecraft:air"
+c "fill 1 120 -30 50 125 30 minecraft:air"
+# o fill pode demorar alguns segundos para responder
+piso() { for _ in $(seq 15); do bloco "0 119 -20" minecraft:stone && return; done; return 1; }
+confere "piso de pedra no lugar" piso
 
 # Segunda leva de terrenos (2o terreno de cada bot) apos 15 s
 sleep 16

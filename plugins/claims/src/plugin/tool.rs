@@ -19,6 +19,16 @@ pub(super) fn held(p: &Player) -> String {
         .unwrap_or_default()
 }
 
+/// MINEVATES PATCH: the item in the other hand. Pumpkin fires one `PlayerInteractEvent` per hand and does not
+/// say which, so a rule that reads only the main hand lets a bucket or a hoe in the off hand through.
+pub(super) fn held_off(p: &Player) -> String {
+    p.get_inventory()
+        .get_item_in_hand(Hand::Left)
+        .filter(|s| s.get_count() > 0)
+        .map(|s| land::short(&s.get_registry_key()).to_lowercase())
+        .unwrap_or_default()
+}
+
 /// MINEVATES PATCH: dedicated unbreakable golden shovel for land claims.
 pub(super) fn claim_shovel() -> ItemStack {
     let stack = ItemStack::new("minecraft:golden_shovel", 1);

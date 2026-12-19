@@ -86,11 +86,13 @@ pub(super) struct State {
     pub(super) mark_clan: u16,
     pub(super) mark_other: u16,
     pub(super) mark_preview: u16,
-    /// MINEVATES PATCH: `(edge, corner)` block states of the glass borders: mine, clan, trusted, other, valid and invalid preview.
-    pub(super) border_ids: [(u16, u16); 6],
-    /// MINEVATES PATCH: 10-second cache of the ground a glass border replaces, and whether the block below it
-    /// is solid too (`None` = leave that column alone).
-    pub(super) border_y_cache: HashMap<String, HashMap<(i32, i32), (Option<(i32, bool)>, u64)>>,
+    /// MINEVATES PATCH: `(edge, corner, carpet)` block states of the borders: mine, clan, trusted, other, valid and
+    /// invalid preview. The carpet is the line where one layer of snow covers the ground.
+    pub(super) border_ids: [(u16, u16, u16); 6],
+    /// MINEVATES PATCH: 10-second cache of the ground a border finds in a column and what it may draw there.
+    pub(super) border_y_cache: HashMap<String, HashMap<(i32, i32), (visual::Column, u64)>>,
+    /// MINEVATES PATCH: what each block state means to a border looking for the ground, asked of the server once.
+    pub(super) ground_kinds: HashMap<u16, land::Ground>,
     /// MINEVATES PATCH: light shown under the glass: over bare dirt its colour looks muddy, and at night it is lost.
     pub(super) border_base: u16,
     /// MINEVATES PATCH: the dark half of a zebra line.
@@ -258,8 +260,9 @@ impl Plugin for Claims {
             mark_other: id_of("orange_concrete"),
             mark_preview: id_of("yellow_concrete"),
             border_ids: ["light_blue", "blue", "yellow", "orange", "white", "black"]
-                .map(|color| (id_of(&format!("{color}_stained_glass")), id_of(&format!("{color}_concrete")))),
+                .map(|color| (id_of(&format!("{color}_stained_glass")), id_of(&format!("{color}_concrete")), id_of(&format!("{color}_carpet")))),
             border_y_cache: HashMap::new(),
+            ground_kinds: HashMap::new(),
             border_base: id_of("sea_lantern"),
             border_black: id_of("black_concrete"),
             top_y_cache: HashMap::new(),

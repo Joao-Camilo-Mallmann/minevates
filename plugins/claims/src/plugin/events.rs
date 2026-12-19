@@ -9,13 +9,15 @@ use pumpkin_plugin_api::events::{
     SignChangeEvent,
 };
 use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::scheduler::SchedulerExt;
 use pumpkin_plugin_api::wit::pumpkin::plugin::event::EntityInteractionAction;
+use pumpkin_plugin_api::world::BlockFlags;
 use pumpkin_plugin_api::{Context, GameRule, GameRuleValue, Server};
 
 use crate::land;
 
 use super::tool::{
-    has_exclusive_shovel, held, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
+    has_exclusive_shovel, held, held_off, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
     offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
 use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
@@ -206,11 +208,25 @@ needs_build!(OnBucketFill, PlayerBucketFillEvent, |e| Some(&e.player), |e| (e.bl
 needs_build!(OnSign, SignChangeEvent, |e| Some(&e.player), |e| (e.block_pos.x, e.block_pos.z));
 needs_build!(OnSpawnEgg, CreatureSpawnEvent, |e| e.player.as_ref(), |e| (e.position.0.floor() as i32, e.position.2.floor() as i32));
 
+/// MINEVATES PATCH: put the block back if the claim shovel in the off hand made a path or put out a campfire.
+fn undo_offhand_shovel(server: &Server, p: &Player, (x, y, z): (i32, i32, i32)) {
+    let k = key(p);
+    let before = p.get_world().get_block_state_id(BlockPos { x, y, z });
+    server.schedule_delayed_task(2, move |server| {
+        let Some(p) = server.get_all_players().into_iter().find(|p| key(p) == k) else { return };
+        let world = p.get_world();
+        if world.get_block_state_id(BlockPos { x, y, z }) != before && land::shovel_result(&world.get_block(BlockPos { x, y, z }).name) {
+            world.set_block_state(BlockPos { x, y, z }, before, BlockFlags::NOTIFY_LISTENERS);
+        }
+    });
+}
+
 struct OnInteract;
 impl EventHandler<PlayerInteractEvent> for OnInteract {
     fn handle(&self, server: Server, mut e: Data<PlayerInteractEvent>) -> Data<PlayerInteractEvent> {
         // MINEVATES PATCH: block vanilla shovel actions without breaking mining/eating when held in offhand.
         let p = &e.player;
+        let mut on_border = false;
         if let Some(at) = &e.clicked_pos {
             let pos = (at.x, at.y, at.z);
             if matches!(e.action, InteractAction::LeftClickBlock) {
@@ -219,7 +235,7 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
                     return e;
                 }
             } else {
-                touch_border(&server, p, pos);
+                on_border = touch_border(&server, p, pos);
             }
         }
         let main_ex = holding_exclusive_shovel(p);
@@ -234,7 +250,7 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
         let (tool, stick) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
             Some(st) => (is_holding_claim_tool(&st.cfg, p), item == st.cfg.inspect_tool),
             None => {
-                if main_ex || (off_ex && item.is_empty()) {
+                if main_ex || (off_ex && land::shovel_changes(&e.block)) {
                     e.cancelled = true;
                 }
                 return e;
@@ -273,19 +289,38 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
             }
             return e;
         }
-        if main_ex || (off_ex && item.is_empty()) {
+        if main_ex {
             e.cancelled = true;
             return e;
         }
-        reset_center_at(p, (x, y, z));
-        if land::is_bucket(&item) {
+        // MINEVATES PATCH: the claim shovel does nothing in the off hand, but the event does not say which hand
+        // clicked. On a block a shovel changes, the click is refused with an empty main hand or where the player
+        // may not build. With anything else in the main hand it has to go on (it may be placing a block), so what
+        // the shovel did is undone right after.
+        if off_ex && land::shovel_changes(&e.block) {
+            if item.is_empty() || !may(p, x, z, land::BUILD) {
+                e.cancelled = true;
+                return e;
+            }
+            if !land::changes_like_a_shovel(&item) {
+                undo_offhand_shovel(&server, p, (x, y, z));
+            }
+        }
+        // A border block comes back by itself (`touch_border`); this would hide it for 5 s
+        if !on_border {
+            reset_center_at(p, (x, y, z));
+        }
+        // MINEVATES PATCH: what the off hand holds counts like the main hand (its click is the same event)
+        let off = if off_ex { String::new() } else { held_off(p) };
+        if land::is_bucket(&item) || land::is_bucket(&off) {
             // The fluid lands beside the clicked block: nobody pours across a border
             if [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| !may(p, x + dx, z + dz, land::BUILD)) {
                 e.cancelled = true;
             }
             return e;
         }
-        let need = land::block_needs(&e.block).max(if land::item_changes_world(&item) { land::BUILD } else { 0 });
+        let changes = land::item_changes_world(&item) || land::item_changes_world(&off);
+        let need = land::block_needs(&e.block).max(if changes { land::BUILD } else { 0 });
         if need > 0 && !may(p, x, z, need) {
             e.cancelled = true;
         }
@@ -593,9 +628,12 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             .and_then(|b| e.player.get_inventory_item(b))
             .as_ref()
             .is_some_and(is_exclusive_shovel);
+        // The F key over a slot swaps it with the off hand, as button 40
+        let offhand_swap = e.hotbar_button == 40 && offhand_exclusive_shovel(&e.player);
         let touches_exclusive = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel)
             || e.cursor.as_ref().is_some_and(is_exclusive_shovel)
-            || hotbar_exclusive;
+            || hotbar_exclusive
+            || offhand_swap;
         if !touches_exclusive {
             return e;
         }

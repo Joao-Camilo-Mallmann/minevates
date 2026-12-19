@@ -46,7 +46,10 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
   - `OnBreak`: cancela quebra de bloco com a pá.
   - `OnHit`: cancela dano com a pá antes da verificação de PvP/entidades.
   - `OnUseEntity`: cancela interação com entidades com a pá.
-  - `OnInteract`: bloqueia ações vanilla da pá na mão principal (`main_ex`) e, quando na mão secundária (`off_ex && !main_ex`), só cancela se a mão principal estiver vazia (`held(p).is_empty()`), para não travar mineração/comida/baús/portas com outros itens.
+  - `OnInteract`: bloqueia ações vanilla da pá na mão principal (`main_ex`). Na mão secundária (`off_ex && !main_ex`) a pá não faz nada, e isso só importa nos blocos que uma pá muda (`land::shovel_changes`: terra, grama, fogueira). O Pumpkin dispara um `PlayerInteractEvent` por mão e não diz qual: com a mão principal vazia, ou onde o jogador não pode construir, o clique é cancelado; com um item na mão principal ele passa (pode ser um bloco sendo colocado) e `undo_offhand_shovel` devolve o bloco 2 ticks depois se a pá abriu caminho ou apagou a fogueira. Mineração, comida, baús e portas com outros itens não mudam.
+  - `OnInventoryClick`: a tecla `F` sobre um slot chega como `hotbar_button == 40` (troca com a mão secundária) e conta como toque na pá quando ela está na mão secundária.
+- **Proteção e mão secundária:** `OnInteract` lê as duas mãos (`held` e `held_off`): balde, enxada, machado, pá, isqueiro etc. na mão secundária exigem a mesma permissão que na principal. O balde depende só dessa checagem, porque o Pumpkin ignora o cancelamento de `PlayerBucketEmptyEvent`.
+- **Sem cobertura:** fechar o inventário cheio com a pá no cursor dropa a pá sem evento (`offer_or_drop_stack`), e a API não deixa ler o item de uma entidade no chão.
 
 ### Outros guardas
 - `tool_click` (resize): revalida existência do terreno, `cl.dim == dim` e `cl.owner == k || ignoring`.

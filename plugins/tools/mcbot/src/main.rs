@@ -9,13 +9,13 @@
 //! script steps separated by `;`:
 //!   wait <seconds>     cmd <command without />     chat <message>
 //!   move <dx> <dy> <dz> [0] (relative walk, one packet; 0 = in the air)  quit
-//!   dig <x> <y> <z> [seconds]   place <x> <y> <z> [face]   drop   slot <0-8>
+//!   dig <x> <y> <z> [seconds]   place <x> <y> <z> [face] [hand 1 = off]   drop   swap (F key)   slot <0-8>
 //!   (block coordinates accept `~` and `~N`, relative to the block the bot stands in)
 //!   click <slot> [button] [mode]  (in the window the server opened)   closewin
 //!   button <id>  (press a button of the open window, e.g. an enchanting table offer 0-2)
 //!   trade <i>  (pick villager offer i in the open merchant window; then `click 2 0 1` buys)
 //!   beacon <effect id> [effect id]  (choose the effects in an open beacon; speed is 0)
-//!   useitem [yaw] [pitch]  (right click into the air with the held item; pitch 90 = down)
+//!   useitem [yaw] [pitch] [hand 1 = off]  (right click into the air with the held item; pitch 90 = down)
 //!   fish <n> [seconds] [yaw] [pitch]  (cast a held fishing rod, reel in when it bites: FISHED or NOBITE)
 //!   dialog <id>  (press a dialog button that sends that custom click)   input <flags>  (keys held)
 //!   respawn  (after a death)
@@ -785,13 +785,13 @@ fn main() {
                 }
             }
             "place" | "use" => {
-                // place <x> <y> <z> [face 0-5]: use the held item on that block (face 1 = top)
+                // place <x> <y> <z> [face 0-5] [hand 0-1]: use the held item on that block (face 1 = top)
                 let v: Vec<&str> = rest.split_whitespace().collect();
                 if let Some(at) = block_arg(&v, *pos.lock().unwrap()) {
                     let face: i32 = v.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
                     seq += 1;
                     let mut b = Vec::new();
-                    put_varint(&mut b, 0);
+                    put_varint(&mut b, v.get(4).and_then(|s| s.parse().ok()).unwrap_or(0));
                     b.extend_from_slice(&pack_pos(at).to_be_bytes());
                     put_varint(&mut b, face);
                     for c in [0.5f32, 1.0, 0.5] {
@@ -810,6 +810,11 @@ fn main() {
                 seq += 1;
                 let _ = conn.lock().unwrap().send(sb::play::PLAYER_ACTION.0, &action(5, (0, 0, 0), seq));
             }
+            "swap" => {
+                // the F key; 26.3 numbering: 7 = swap with the off hand
+                seq += 1;
+                let _ = conn.lock().unwrap().send(sb::play::PLAYER_ACTION.0, &action(7, (0, 0, 0), seq));
+            }
             "slot" => {
                 let n: i16 = rest.trim().parse().unwrap_or(0);
                 let _ = conn.lock().unwrap().send(sb::play::SET_CARRIED_ITEM.0, &n.to_be_bytes());
@@ -820,7 +825,7 @@ fn main() {
                 let v: Vec<f32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
                 seq += 1;
                 let mut b = Vec::new();
-                put_varint(&mut b, 0);
+                put_varint(&mut b, v.get(2).map_or(0, |hand| *hand as i32));
                 put_varint(&mut b, seq);
                 b.extend_from_slice(&v.first().copied().unwrap_or(0.0).to_be_bytes());
                 b.extend_from_slice(&v.get(1).copied().unwrap_or(90.0).to_be_bytes());

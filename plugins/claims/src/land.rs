@@ -456,7 +456,7 @@ impl Book {
         Some(Preview { x1, z1, x2, z2, width, depth, area, cost, problem })
     }
 
-    /// MINEVATES PATCH: largest square `/claim <r>` centered at `(x, z)` that fits both free blocks and neighbors.
+    /// MINEVATES PATCH: largest square (see `square_around`) with `(x, z)` in the middle that fits both free blocks and neighbors.
     pub fn max_square_radius(&self, cfg: &Config, owner: &str, dim: &str, x: i32, z: i32, free: i64) -> Result<MaxSquare, Problem> {
         if !cfg.world_ok(dim) {
             return Err(Problem::World);
@@ -492,8 +492,18 @@ impl Book {
             }
         }
         let r = r_max.min(r_blocks).min(min_neighbor_r);
-        let limited_by_neighbor = min_neighbor_r < r_blocks && min_neighbor_r <= r_max;
-        let side = r * 2 + 1;
+        let mut side = r * 2 + 1;
+        let pays = |side: i32| side <= MAX_SIDE && i64::from(side) * i64::from(side) <= free;
+        // One more block makes an even side, which grows to the west and north only
+        if pays(side + 1) {
+            let ((x1, z1), (x2, z2)) = square_around(x, z, side + 1);
+            match self.claims.iter().find(|c| c.dim == dim && c.x1 <= x2 && c.x2 >= x1 && c.z1 <= z2 && c.z2 >= z1) {
+                Some(c) => (blocking_owner, blocking_id) = (Some(c.owner_name.clone()), Some(c.id)),
+                None => side += 1,
+            }
+        }
+        // Whatever the balance still pays for is stopped by a claim
+        let limited_by_neighbor = blocking_id.is_some() && pays(side + 1);
         let area = i64::from(side) * i64::from(side);
         if side < cfg.min_width || area < cfg.min_area {
             if limited_by_neighbor {
@@ -508,7 +518,6 @@ impl Book {
             });
         }
         Ok(MaxSquare {
-            radius: r,
             side,
             area,
             limited_by_neighbor,
@@ -635,7 +644,6 @@ pub struct Preview {
 /// MINEVATES PATCH: result of `Book::max_square_radius`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaxSquare {
-    pub radius: i32,
     pub side: i32,
     pub area: i64,
     pub limited_by_neighbor: bool,
@@ -685,7 +693,7 @@ pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64
     let limit = match neighbor {
         Some(who) if who.eq_ignore_ascii_case(me) => "outro terreno seu esta perto".to_owned(),
         Some(who) => format!("o terreno de &e{who} &festa perto"),
-        None if ms.radius >= (MAX_SIDE - 1) / 2 => "e o maior tamanho permitido".to_owned(),
+        None if ms.side >= MAX_SIDE => "e o maior tamanho permitido".to_owned(),
         None => "e o que seu saldo paga".to_owned(),
     };
     format!(
@@ -956,6 +964,60 @@ pub fn safe_for_border(block_name: &str) -> bool {
     b != "snow" && (b == "bedrock" || !UNSAFE.iter().any(|u| b.contains(u)))
 }
 
+/// MINEVATES PATCH: what a block means to a border that looks for the ground from the top of a column down.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Air, leaves, plants, torches: nothing to stand on, the ground is further down.
+    Cover,
+    /// One layer of snow: the line takes its place, as a carpet.
+    Snow,
+    /// A tree trunk: ground like any other, unless leaves were above it.
+    Log,
+    /// A full block that glass can stand in for.
+    Safe,
+    /// Water, slabs, chests and the like: this column gets no line.
+    Other,
+}
+
+/// MINEVATES PATCH: `no_collision` comes from the block state, so a plant the list of names never heard of
+/// is still cover, and the glass does not take its place one block above the ground.
+pub fn ground_kind(block_name: &str, air: bool, liquid: bool, no_collision: bool) -> Ground {
+    let b = short(block_name).to_ascii_lowercase();
+    // Water has no collision either: by name too, or a line would sink to the bottom of a lake
+    if liquid || matches!(b.as_str(), "water" | "lava" | "bubble_column" | "powder_snow") || b.contains("portal") {
+        return Ground::Other;
+    }
+    if air || b.ends_with("_leaves") {
+        return Ground::Cover;
+    }
+    if b == "snow" {
+        // Two layers or more have a height of their own, and a flat carpet there would make the player jitter
+        return if no_collision { Ground::Snow } else { Ground::Other };
+    }
+    if no_collision {
+        return Ground::Cover;
+    }
+    if b.ends_with("_log") || b.ends_with("_stem") {
+        return Ground::Log;
+    }
+    if safe_for_border(&b) { Ground::Safe } else { Ground::Other }
+}
+
+/// MINEVATES PATCH: blocks that the right click of a shovel changes (a path, a campfire put out).
+pub fn shovel_changes(block: &str) -> bool {
+    matches!(short(block), "grass_block" | "dirt" | "coarse_dirt" | "podzol" | "mycelium" | "rooted_dirt" | "campfire" | "soul_campfire")
+}
+
+/// MINEVATES PATCH: what `shovel_changes` blocks turn into (a campfire stays one, put out).
+pub fn shovel_result(block: &str) -> bool {
+    matches!(short(block), "dirt_path" | "campfire" | "soul_campfire")
+}
+
+/// MINEVATES PATCH: main hand items that make a path or put out a campfire by themselves.
+pub fn changes_like_a_shovel(item: &str) -> bool {
+    short(item).ends_with("_shovel") || is_bucket(item)
+}
+
 /// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
 pub fn adaptive_step(base_step: i32, visible_claims: usize) -> i32 {
     let base = base_step.clamp(1, 10);
@@ -1184,16 +1246,33 @@ mod tests {
         assert_eq!(b.preview_resize(&cfg, 1, (0, 0), (35, 19), 9999).unwrap().problem, Some(Problem::Overlaps("Bob".into())));
         assert_eq!(b.preview_resize(&cfg, 1, (0, 0), (24, 19), 99).unwrap().problem, Some(Problem::NeedBlocks(1)));
 
-        // Max square in open wilderness: limited by free blocks (625 -> 25x25 -> r=12)
+        // Max square in open wilderness: limited by free blocks (625 -> 25x25)
         let open = b.max_square_radius(&cfg, "cat", OW, -200, -200, 625).unwrap();
-        assert_eq!(open, MaxSquare { radius: 12, side: 25, area: 625, limited_by_neighbor: false, blocking_claim: None });
+        assert_eq!(open, MaxSquare { side: 25, area: 625, limited_by_neighbor: false, blocking_claim: None });
 
-        // Max square near neighbor: Amy is at x=0..19, z=0..19; standing at (25, 10) gives d=6 -> max r=5 (11x11)
-        // Bob is at x=30..49 -> distance from (25, 10) to Bob is 5 -> cap = 4 (9x9, area 81 < 100)!
-        assert_eq!(b.max_square_radius(&cfg, "cat", OW, 25, 10, 5000), Err(Problem::Overlaps("Bob".into())));
-        // Standing at (-8, 10): distance to Amy (x1=0) is 8 -> max r=7 (15x15, area 225)
+        // Between Amy (x=0..19) and Bob (x=30..49): 10 blocks free, so exactly the smallest claim fits at x=25,
+        // and one step to the east it does not
+        let tight = b.max_square_radius(&cfg, "cat", OW, 25, 10, 5000).unwrap();
+        assert_eq!(tight, MaxSquare { side: 10, area: 100, limited_by_neighbor: true, blocking_claim: Some(2) });
+        assert_eq!(b.max_square_radius(&cfg, "cat", OW, 26, 10, 5000), Err(Problem::Overlaps("Bob".into())));
+        // Standing at (-8, 10): distance to Amy (x1=0) is 8 -> 15x15, and 16x16 growing away from her
         let near = b.max_square_radius(&cfg, "cat", OW, -8, 10, 5000).unwrap();
-        assert_eq!(near, MaxSquare { radius: 7, side: 15, area: 225, limited_by_neighbor: true, blocking_claim: Some(1) });
+        assert_eq!(near, MaxSquare { side: 16, area: 256, limited_by_neighbor: true, blocking_claim: Some(1) });
+        // Even sides count: 1939 blocks pay for 44x44, and 100 for the smallest claim there is
+        assert_eq!(b.max_square_radius(&cfg, "cat", OW, -200, -200, 1939).unwrap().side, 44);
+        assert_eq!(b.max_square_radius(&cfg, "cat", OW, -200, -200, 100).unwrap().side, 10);
+        // What is offered can be created, and one block more cannot
+        for (x, z) in [(-8, 10), (-12, -9), (60, 20), (40, -30), (24, 40), (-200, 5)] {
+            for free in [100, 121, 400, 625, 1939, 5000] {
+                let Ok(ms) = b.max_square_radius(&cfg, "cat", OW, x, z, free) else { continue };
+                let (p, q) = square_around(x, z, ms.side);
+                assert_eq!(b.preview_create(&cfg, "cat", OW, p, q, free).problem, None, "{x},{z} com {free}");
+                let (p, q) = square_around(x, z, ms.side + 1);
+                let next = b.preview_create(&cfg, "cat", OW, p, q, free).problem;
+                assert_eq!(matches!(next, Some(Problem::Overlaps(_))), ms.limited_by_neighbor, "{x},{z} com {free}: {next:?}");
+                assert!(next.is_some(), "{x},{z} com {free}");
+            }
+        }
 
         // Standing inside an existing claim
         assert_eq!(b.max_square_radius(&cfg, "cat", OW, 5, 5, 5000), Err(Problem::Overlaps("Amy".into())));
@@ -1345,7 +1424,7 @@ mod tests {
 
     #[test]
     fn max_text_is_one_fact_per_line() {
-        let ms = MaxSquare { radius: 10, side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
+        let ms = MaxSquare { side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
         let text = max_fits_text(&ms, Some("Eve"), "CamiloBR", 12_379);
         assert_eq!(text.lines().count(), 5);
         assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("12.379") && text.contains("11.938"));
@@ -1400,5 +1479,44 @@ mod tests {
         for bad in ["air", "water", "chest", "oak_slab", "farmland", "dirt_path", "soul_sand", "snow", "oak_leaves"] {
             assert!(!safe_for_border(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn border_looks_for_the_ground_under_plants_snow_and_leaves() {
+        // (name, air, liquid, no collision)
+        for plant in ["short_grass", "tall_grass", "dandelion", "poppy", "wheat", "oak_sapling", "sugar_cane", "fire", "torch", "rail"] {
+            assert_eq!(ground_kind(plant, false, false, true), Ground::Cover, "{plant}");
+        }
+        assert_eq!(ground_kind("minecraft:air", true, false, true), Ground::Cover);
+        assert_eq!(ground_kind("oak_leaves", false, false, false), Ground::Cover);
+        assert_eq!(ground_kind("snow", false, false, true), Ground::Snow);
+        // Thick snow has a height, and nothing flat can take its place
+        assert_eq!(ground_kind("snow", false, false, false), Ground::Other);
+        assert_eq!(ground_kind("oak_log", false, false, false), Ground::Log);
+        assert_eq!(ground_kind("stripped_birch_log", false, false, false), Ground::Log);
+        for ground in ["minecraft:grass_block", "stone", "sand", "snow_block", "oak_planks"] {
+            assert_eq!(ground_kind(ground, false, false, false), Ground::Safe, "{ground}");
+        }
+        // Water has no collision either, and is never looked through
+        assert_eq!(ground_kind("water", false, true, true), Ground::Other);
+        assert_eq!(ground_kind("minecraft:water", false, false, true), Ground::Other);
+        for other in ["chest", "oak_slab", "farmland", "moss_carpet", "bamboo"] {
+            assert_eq!(ground_kind(other, false, false, false), Ground::Other, "{other}");
+        }
+        assert_eq!(ground_kind("nether_portal", false, false, true), Ground::Other);
+        assert_eq!(ground_kind("powder_snow", false, false, true), Ground::Other);
+    }
+
+    #[test]
+    fn shovel_only_changes_dirt_and_campfires() {
+        for yes in ["minecraft:grass_block", "dirt", "coarse_dirt", "podzol", "mycelium", "rooted_dirt", "campfire", "soul_campfire"] {
+            assert!(shovel_changes(yes), "{yes}");
+        }
+        for no in ["stone", "chest", "oak_door", "dirt_path", "farmland", "sand"] {
+            assert!(!shovel_changes(no), "{no}");
+        }
+        assert!(["minecraft:dirt_path", "campfire"].iter().all(|b| shovel_result(b)) && !shovel_result("minecraft:farmland"));
+        assert!(changes_like_a_shovel("minecraft:iron_shovel") && changes_like_a_shovel("minecraft:water_bucket"));
+        assert!(!changes_like_a_shovel("minecraft:iron_sword") && !changes_like_a_shovel("minecraft:iron_hoe"));
     }
 }
