@@ -66,5 +66,5 @@ confere "/claim sozinho mostra o menu" grep -q "Terrenos | saldo: " "$W/Eve.log"
 confere "/claim max mostra o maior terreno" grep -q "Maior terreno aqui" "$W/Eve.log"
 confere "/claim confirmar cria o terreno da previa" grep -q "Terreno criado" "$W/Eve.log"
 confere "Pa de Terreno entregue por /claim pa" grep -q "Pa de Terreno" "$W/Alice.log"
-confere "Pa de Terreno bloqueada para drop" grep -q "nao pode ser dropada" "$W/Alice.log"
+confere "Pa de Terreno some ao ser jogada fora" grep -q "Pa de Terreno sumiu" "$W/Alice.log"
 fim

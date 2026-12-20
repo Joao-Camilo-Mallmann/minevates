@@ -2,7 +2,11 @@
 # Pa de ouro comum (claims): ela marcava os cantos antes, e agora um aviso na barra ensina o /claim pa.
 # O clique continua valendo, o aviso nao se repete a toda hora e nao aparece ao abrir um bau.
 source "$(dirname "$0")/lib.sh"
+# exclusive-tool = false deixava a pa comum marcar: a opcao saiu, e um config que ainda a tenha nao muda nada
+DADOS=$(mktemp -d); mkdir "$DADOS/claims"
+{ echo "exclusive-tool = false"; cat "$RAIZ/server/plugins/data/claims/config.toml"; } > "$DADOS/claims/config.toml"
 servidor claims
+rm -rf "$DADOS"
 bot Alice "wait 12; place 2 120 0 1 0; wait 2; closewin; wait 1; chat passo-1; wait 1; place 2 119 2 1 0; wait 2; chat passo-2; wait 1; place 2 119 3 1 0; wait 2; chat passo-3
 ; wait 30; place 2 119 4 1 0; wait 2; chat passo-4; wait 8; cmd claim pa; wait 32; place 3 119 2 1 0; wait 2; chat passo-5; wait 10; quit"
 c "op Alice"; c "gamemode survival Alice"; c "tp Alice 0.5 120 2.5"
@@ -13,6 +17,7 @@ avisos() { [ "$(sed "/^CHAT .*passo-$1\$/q" "$W/Alice.log" | grep -c "^BAR .*nao
 confere "Alice abriu o bau com a pa comum" eval 'ate 1 && grep -q "^WINDOW " "$W/Alice.log"'
 confere "bau: sem aviso" avisos 1 0
 ate 2; confere "no chao: o aviso ensina o /claim pa" avisos 2 1
+confere "a pa comum nao marca canto, nem com a opcao antiga" eval '! grep -q "Primeiro canto" "$W/Alice.log"'
 confere "a pa comum continua abrindo caminho" bloco "2 119 2" minecraft:dirt_path
 ate 3; confere "outro clique logo depois: o aviso nao se repete" avisos 3 1
 ate 4; confere "30 segundos depois: avisa de novo" avisos 4 2

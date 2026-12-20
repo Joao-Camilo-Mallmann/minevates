@@ -6,6 +6,7 @@ min-width = 5
 min-area = 100
 max-claims = 0
 claim-radius = 5
+# Quem marca os cantos e so a pa do /claim pa. Clicar com este item so mostra um aviso ensinando isso.
 claim-tool = "golden_shovel"
 inspect-tool = "stick"
 worlds = ["overworld"]
@@ -23,10 +24,9 @@ breed-max-total = 80
 breed-radius = 32.0
 # Visualizacao por proximidade: raio (em blocos) para area livre (view-radius = 16) e margem de
 # adjacencia (adjacent-margin = 4) ao segurar a Pa de Terreno (ou /claim ver), espacamento das
-# bordas, ferramenta exclusiva, limite de pacotes por ciclo, ciclo smooth (s) e marcador central opcional.
+# bordas, limite de pacotes por ciclo, ciclo smooth (s) e marcador central opcional.
 view-radius = 16
 outline-step = 4
-exclusive-tool = true
 max-particles = 100
 refresh-seconds = 1
 adjacent-margin = 4

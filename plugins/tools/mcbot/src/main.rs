@@ -18,6 +18,7 @@
 //!   beacon <effect id> [effect id]  (choose the effects in an open beacon; speed is 0)
 //!   useitem [yaw] [pitch] [hand 1 = off]  (right click into the air with the held item; pitch 90 = down)
 //!   shoot [yaw] [pitch] [seconds]  (aim, draw a held bow/trident, hold, and release)
+//!   tab <text>  (what Tab offers after `/<text> `: TAB <count> <names>)
 //!   fish <n> [seconds] [yaw] [pitch]  (cast a held fishing rod, reel in when it bites: FISHED or NOBITE)
 //!   dialog <id>  (press a dialog button that sends that custom click)   input <flags>  (keys held)
 //!   respawn  (after a death)   vehicle <x> <y> <z>  (move the vehicle the bot drives, as a driving client does)
@@ -610,6 +611,19 @@ fn main() {
                         let (x, y, z) = unpack_pos(i64::from_be_bytes(raw.try_into().unwrap_or([0; 8])));
                         println!("BLOCK {x} {y} {z} {}", r.varint().unwrap_or(-1));
                     }
+                } else if id == cb::play::COMMAND_SUGGESTIONS.0 {
+                    // MINEVATES PATCH: answer of the `tab` step
+                    let (_id, _start, _len, n) = (r.varint(), r.varint(), r.varint(), r.varint().unwrap_or(0));
+                    let mut names = Vec::new();
+                    for _ in 0..n {
+                        let Some(name) = r.string() else { break };
+                        names.push(name);
+                        // A tooltip is a text of unknown length: what comes after it cannot be read
+                        if r.take(1).is_none_or(|b| b[0] != 0) {
+                            break;
+                        }
+                    }
+                    println!("TAB {n} {}", names.join(" "));
                 } else if id == cb::play::OPEN_SCREEN.0 {
                     let (wid, kind) = (r.varint().unwrap_or(0), r.varint().unwrap_or(0));
                     *window.lock().unwrap() = (wid, 0);
@@ -840,6 +854,13 @@ fn main() {
                 // 26.3 numbering: 5 = drop one item of the held stack
                 seq += 1;
                 let _ = conn.lock().unwrap().send(sb::play::PLAYER_ACTION.0, &action(5, (0, 0, 0), seq));
+            }
+            "tab" => {
+                // MINEVATES PATCH: ask what Tab offers after `/<text> `
+                let mut b = Vec::new();
+                put_varint(&mut b, 1);
+                put_str(&mut b, &format!("/{} ", rest.trim()));
+                let _ = conn.lock().unwrap().send(sb::play::COMMAND_SUGGESTION.0, &b);
             }
             "swap" => {
                 // MINEVATES PATCH: the F key; 26.3 numbering: 7 = swap with the off hand

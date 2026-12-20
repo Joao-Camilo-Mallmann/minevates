@@ -189,6 +189,11 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   `eventos`). O holograma fica 2 blocos acima da casa do clan, feito pelo
   `basics` quando alguém passa a até 128 blocos (pedido `holo` por IPC). Pisar na plantação
   também é bloqueado, mas precisa do Pumpkin com o patch 0054.
+- `basics`: o `/help` sozinho mostra uma ajuda curta por assunto. O texto padrão vem no
+  código; `help-text` no `config.toml` troca, e `help-text = []` volta para a lista do
+  Pumpkin. `/help <comando>` e `/help <página>` continuam sendo os dele.
+- `basics`: o `/kit terreno` não entrega mais nada e ensina o `/claim pa`, mesmo que o
+  `kits.toml` do painel ainda tenha o kit.
 - `claims` (issue #73): terrenos visíveis e comandos mais claros. O `plugin.rs` foi
   dividido em `plugin/{mod,commands,events,tool,visual}.rs`.
   - Linhas no chão (`border-blocks = true`, o padrão mesmo num config antigo): blocos que só quem olha vê
@@ -200,16 +205,17 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     até onde há chunks carregados; os vizinhos, até 32 blocos. Com
     `border-blocks = false`, as bordas são de partículas (`outline-step`,
     `max-particles`, `refresh-seconds`).
-  - Pá de Terreno (`/claim pa`, `exclusive-tool = true`): indestrutível, não quebra
-    blocos, não dá dano, não pode ser dropada nem guardada em baú ou fornalha, e
-    some na morte sem `keepInventory`. A pá de ouro comum deixa de demarcar, e
+  - Pá de Terreno (`/claim pa`), a única que marca cantos e mostra as linhas: indestrutível, não quebra
+    blocos, não dá dano, não pode ser guardada em baú ou fornalha, e some ao ser
+    jogada fora ou na morte sem `keepInventory`. O `/claim pa` dá outra (espera de 5 s). A pá de ouro comum deixa de demarcar, e
     clicar no chão com ela mostra um aviso na barra (a cada 30 s). O
     graveto continua mostrando o dono.
   - `/claim` sozinho mostra o menu (antes criava o terreno); `/claim criar <n>` usa o
     tamanho (antes `/claim <n>` era o raio); `/claim max` mostra uma prévia e espera
     `/claim confirmar` (o botão leva o código da prévia, e o do `/claim apagar` leva o id
     do terreno, para um botão antigo não agir em outro); mais `info`, `lista`, `amigo`, `remover`, `apagar`, `ver` e
-    `cancelar`. Os comandos antigos (`/trust`, `/abandonclaim`...) continuam.
+    `cancelar`. Os comandos antigos (`/trust`, `/abandonclaim`...) ainda funcionam
+    para quem digita, mas não aparecem no `/help` nem no Tab.
   - Mão secundária: o `PlayerInteractEvent` não diz qual mão clicou, então a proteção
     olha as duas (balde, enxada, isqueiro...). A Pá de Terreno ali não faz nada: se
     abrir caminho ou apagar fogueira, o bloco volta 2 ticks depois, no mundo do clique.
@@ -226,11 +232,11 @@ não tem cor de tag.
 Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 
 - `basics-0.10.1-minevates.wasm`
-  sha256 `db2947d156adb214d11c008f54d812533781781a7c4e79e0a3b35d8b3142b057`
+  sha256 `a26e6d89caf6bdf31e280148bf83ee2315c1bb8bba69f3855b75e555cd8c9604`
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `f468802751c3903297a74d03e9bdf29d541dca485e9ef339829a737ac08ee8e1`
+  sha256 `b1e7420df30e4f964543d474038b7535635bbfc6fbe3e77682d46c0c172a99d4`
 - `clans-0.10.1-minevates.wasm`
   sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`

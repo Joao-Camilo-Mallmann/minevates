@@ -30,7 +30,8 @@ pub struct Config {
     pub max_claims: u32,
     /// Half the side of the square `/claim` makes without a number.
     pub claim_radius: i32,
-    /// Item that marks claim corners with a right click.
+    /// MINEVATES PATCH: the item that used to mark corners. Only the shovel of `/claim pa` does it now; a click with this
+    /// one just says so.
     pub claim_tool: String,
     /// Item that shows whose land a block is on.
     pub inspect_tool: String,
@@ -57,9 +58,6 @@ pub struct Config {
     /// MINEVATES PATCH: spacing in blocks along claim edges (corners always shown).
     #[serde(default = "default_outline_step")]
     pub outline_step: i32,
-    /// MINEVATES PATCH: require the dedicated unbreakable claim shovel (`/claim pa`) instead of any golden shovel.
-    #[serde(default = "default_exclusive_tool")]
-    pub exclusive_tool: bool,
     /// MINEVATES PATCH: max particle packets sent per player on each visual refresh cycle.
     #[serde(default = "default_max_particles")]
     pub max_particles: usize,
@@ -90,10 +88,6 @@ fn default_view_radius() -> i32 {
 
 fn default_outline_step() -> i32 {
     4
-}
-
-fn default_exclusive_tool() -> bool {
-    true
 }
 
 fn default_border_blocks() -> bool {
@@ -138,7 +132,6 @@ impl Default for Config {
             breed_radius: 32.0,
             view_radius: default_view_radius(), // MINEVATES PATCH: from here on, the options of the claim lines and shovel
             outline_step: default_outline_step(),
-            exclusive_tool: default_exclusive_tool(),
             max_particles: default_max_particles(),
             refresh_seconds: default_refresh_seconds(),
             adjacent_margin: default_adjacent_margin(),
@@ -678,6 +671,24 @@ pub fn thousands(n: i64) -> String {
     out
 }
 
+/// MINEVATES PATCH: the commands from before `/claim <word>`. They are not registered, so `/help` and Tab do not show them.
+const OLD_COMMANDS: &[&str] = &[
+    "abandonclaim", "abandonallclaims", "trust", "containertrust", "accesstrust", "untrust", "trustlist", "claimslist", "claimlist", "claiminfo",
+    "claimexplosions",
+];
+
+/// MINEVATES PATCH: an old command typed by who still knows it, as `/claims <command>`, which does run them.
+pub fn old_command(line: &str) -> Option<String> {
+    let line = line.trim().trim_start_matches('/');
+    let verb = line.split_whitespace().next()?.to_ascii_lowercase();
+    OLD_COMMANDS.contains(&verb.as_str()).then(|| format!("claims {line}"))
+}
+
+/// MINEVATES PATCH: entities that keep the item a player clicks them with.
+pub fn takes_items(kind: &str) -> bool {
+    matches!(kind, "item_frame" | "glow_item_frame" | "armor_stand" | "allay")
+}
+
 /// MINEVATES PATCH: chat lines carry buttons as `[[label|/command]]`; this is the same text without them.
 pub fn unmark(text: &str) -> String {
     let mut parts = text.split("[[");
@@ -730,7 +741,34 @@ pub fn menu_text(left: i64, own: bool) -> String {
             ("Meus", "/claim lista", "Todos os seus terrenos"),
         ],
     );
-    out.push_str("\n &8Digitando: /claim max, criar, pa, ver, info, lista, amigo, remover, apagar");
+    out.push_str("\n &7Todos os comandos: [[&b/claim ajuda|/claim ajuda|Explica cada comando]]");
+    out
+}
+
+/// MINEVATES PATCH: `/claim ajuda`: every command a player has, what it does, and a click to use it. Short enough for the
+/// open chat (20 lines) and readable by who can only type (Bedrock).
+pub fn help_text() -> String {
+    let mut out = "&a&lComandos de terreno &7(clique para usar)".to_owned();
+    for (shown, cmd, what) in [
+        ("max", "max", "maior terreno que cabe aqui"),
+        ("criar 20", "criar ", "cria 20 x 20 em volta de voce"),
+        ("pa", "pa", "pega a pa para marcar os cantos"),
+        ("cancelar", "cancelar", "desiste do que estava marcando"),
+        ("ver", "ver", "liga ou desliga as linhas no chao"),
+        ("info", "info", "dono e quem pode mexer aqui"),
+        ("lista", "lista", "seus terrenos e seu saldo"),
+        ("amigo <nome>", "amigo ", "deixa construir aqui"),
+        ("amigo <nome> bau", "amigo ", "so baus (ou porta)"),
+        ("amigo cla", "amigo cla", "seu cla todo (ou publico)"),
+        ("remover <nome>", "remover ", "tira a permissao (ou todos)"),
+        ("explosoes", "explosoes", "liga ou desliga aqui"),
+        ("apagar", "apagar", "apaga este terreno (pergunta antes)"),
+        ("apagar todos", "apagar todos", "apaga todos os seus"),
+    ] {
+        // What changes who can enter or what can be destroyed goes to the chat box: a click there is not enough
+        let typed = if matches!(cmd, "amigo cla" | "explosoes" | "apagar todos") { " " } else { "" };
+        out.push_str(&format!("\n [[&b/claim {shown}|/claim {cmd}{typed}|Clique para usar]] &7{what}"));
+    }
     out
 }
 
@@ -1558,9 +1596,28 @@ mod tests {
         let (out, own) = (menu_text(1939, false), menu_text(1939, true));
         assert_eq!((out.lines().count(), own.lines().count()), (4, 5));
         assert!(out.contains("1.939") && !out.contains("|/claim apagar|") && own.contains("|/claim apagar|"));
-        // Every command is also written out, for who cannot click; the hover text stays out of the plain version
-        assert!(["max", "criar", "pa", "ver", "info", "lista", "amigo", "remover", "apagar"].iter().all(|w| out.lines().last().unwrap().contains(w)));
+        // Who cannot click learns where every command is written out; the hover text stays out of the plain version
+        assert!(unmark(out.lines().last().unwrap()).ends_with("/claim ajuda"));
         assert_eq!(unmark(out.lines().nth(1).unwrap()), " &7Criar: &b[Maior possivel] &b[Tamanho] &b[Pa]");
+    }
+
+    #[test]
+    fn old_commands_still_run() {
+        assert_eq!(old_command("trust Bob").as_deref(), Some("claims trust Bob"));
+        assert_eq!(old_command("/AbandonClaim").as_deref(), Some("claims AbandonClaim"));
+        assert!(["claim", "claims trust Bob", "trusted", "msg Bob trust", ""].iter().all(|s| old_command(s).is_none()));
+        assert!(OLD_COMMANDS.iter().all(|old| !help_text().contains(old)));
+    }
+
+    #[test]
+    fn help_explains_every_command() {
+        let out = help_text();
+        let plain = ["&a", "&l", "&b", "&7"].iter().fold(unmark(&out), |t, code| t.replace(code, ""));
+        assert!(["max", "criar", "pa", "cancelar", "ver", "info", "lista", "amigo", "remover", "explosoes", "apagar"].iter().all(|w| plain.contains(&format!("/claim {w}"))));
+        // The open chat shows 20 lines of about 53 letters
+        assert!(plain.lines().count() <= 20 && plain.lines().all(|l| l.chars().count() <= 58), "{plain}");
+        // One click never opens the claim to the clan or to explosions
+        assert!(out.contains("|/claim amigo cla |") && out.contains("|/claim explosoes |"));
     }
 
     #[test]

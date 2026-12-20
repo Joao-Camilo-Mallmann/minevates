@@ -3,7 +3,7 @@
 # as particulas (border-blocks = false e /claims reload) funciona com o servidor ligado.
 source "$(dirname "$0")/lib.sh"
 DADOS=$(mktemp -d); mkdir "$DADOS/claims"
-grep -vE '^(view-radius|outline-step|exclusive-tool|max-particles|refresh-seconds|adjacent-margin|center-markers|border-blocks|border-always) ' \
+grep -vE '^(view-radius|outline-step|max-particles|refresh-seconds|adjacent-margin|center-markers|border-blocks|border-always) ' \
   "$RAIZ/server/plugins/data/claims/config.toml" > "$DADOS/claims/config.toml"
 servidor claims
 rm -rf "$DADOS"

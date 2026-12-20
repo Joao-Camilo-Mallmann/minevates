@@ -5,7 +5,7 @@ use pumpkin_plugin_api::data_components::DataComponent;
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::ItemStack;
 
-use crate::land::{self, Config};
+use crate::land;
 
 use super::visual::{clear_center_marks, show};
 use super::{NS, PREFIX, State, free, key, problem, tr};
@@ -48,25 +48,14 @@ pub(super) fn is_exclusive_shovel(stack: &ItemStack) -> bool {
     stack.get_count() > 0 && land::short(&stack.get_registry_key()).eq_ignore_ascii_case("golden_shovel") && stack.has_custom_data(NS, TOOL_KEY)
 }
 
+/// MINEVATES PATCH: the only item that marks corners and shows the lines. No option lets another one do it.
 pub(super) fn holding_exclusive_shovel(p: &Player) -> bool {
     p.get_inventory_item(p.get_selected_slot()).as_ref().is_some_and(is_exclusive_shovel)
-}
-
-/// MINEVATES PATCH: true when the player's main hand holds a normal (non-exclusive) golden shovel.
-pub(super) fn holding_plain_golden_shovel(p: &Player) -> bool {
-    p.get_inventory_item(p.get_selected_slot())
-        .as_ref()
-        .is_some_and(|s| s.get_count() > 0 && land::short(&s.get_registry_key()).eq_ignore_ascii_case("golden_shovel") && !is_exclusive_shovel(s))
 }
 
 /// MINEVATES PATCH: block vanilla off-hand shovel actions as well.
 pub(super) fn offhand_exclusive_shovel(p: &Player) -> bool {
     p.get_inventory().get_item_in_hand(Hand::Left).as_ref().is_some_and(is_exclusive_shovel)
-}
-
-/// MINEVATES PATCH: the shovel of `/claim pa` always marks; `exclusive-tool = false` lets `claim-tool` mark too.
-pub(super) fn is_holding_claim_tool(cfg: &Config, p: &Player) -> bool {
-    holding_exclusive_shovel(p) || (!cfg.exclusive_tool && held(p) == cfg.claim_tool)
 }
 
 pub(super) fn has_exclusive_shovel(p: &Player) -> bool {
@@ -137,7 +126,7 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
                 format!(
                     "&a{} &7· {} &f{} &7· {}",
                     tr(th, "จองที่ดินแล้ว", "Terreno criado"), tr(th, "บล็อกจองเหลือ", "blocos de Terreno restantes"), free(st, &k),
-                    tr(th, "ให้เพื่อนสร้างได้ด้วย /trust <ชื่อ>", "deixe um amigo construir com /trust <nome>")
+                    tr(th, "ให้เพื่อนสร้างได้ด้วย /trust <ชื่อ>", "deixe um amigo construir com /claim amigo <nome>")
                 )
             }
             Err(e) => problem(th, &e),

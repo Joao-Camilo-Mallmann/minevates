@@ -8,9 +8,9 @@ use pumpkin_plugin_api::{Context, Server};
 
 use crate::land::{self, Claim};
 
-use super::tool::{claim_shovel, has_exclusive_shovel, is_holding_claim_tool};
+use super::tool::{claim_shovel, has_exclusive_shovel, holding_exclusive_shovel};
 use super::visual::{clear_center_marks, show, show_with_budget};
-use super::{ADMIN_VERBS, NS, PLAYER_VERBS, PREFIX, Pending, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
+use super::{ADMIN_VERBS, NS, PREFIX, Pending, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
 
 fn valid_target(name: &str) -> bool {
     name == land::PUBLIC || name == land::CLAN || ((1..=32).contains(&name.len()) && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.'))
@@ -19,6 +19,9 @@ fn valid_target(name: &str) -> bool {
 /// MINEVATES PATCH: seconds the `/claim max` preview waits for `/claim confirmar`, and the question of `/claim apagar` for
 /// its answer.
 const PENDING_SECS: u64 = 60;
+
+/// MINEVATES PATCH: seconds between two `/claim pa`. Short: the shovel is disposable, and nobody can pile them up.
+const TOOL_SECS: u64 = 5;
 
 /// MINEVATES PATCH: a chat line with its `[[label|/command|what it does]]` parts as buttons. A command ending in a space
 /// still needs a word from the player, so it goes to the chat box instead of running.
@@ -107,7 +110,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             // MINEVATES PATCH: everything a player does with claims is a word after /claim; the old commands still work.
             let rest = w.get(1..).unwrap_or_default();
             match arg.to_lowercase().as_str() {
-                "" | "ajuda" | "help" => return vec![land::menu_text(free(st, k), mine(st).is_some())],
+                "ajuda" | "help" => return vec![land::help_text()],
+                "" => return vec![land::menu_text(free(st, k), mine(st).is_some())],
                 "info" => return run(st, server, sender, "claiminfo", &[]),
                 "lista" => return run(st, server, sender, "claimslist", &[]),
                 "explosoes" => return run(st, server, sender, "claimexplosions", &[]),
@@ -130,6 +134,18 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     };
                     let who = if who.eq_ignore_ascii_case("todos") { "all".to_owned() } else { target_word(who) };
                     return run(st, server, sender, "untrust", &[who]);
+                }
+                "apagar" if rest.first().is_some_and(|s| s.eq_ignore_ascii_case("todos")) => {
+                    if rest.get(1).is_some_and(|s| s.eq_ignore_ascii_case("confirmar")) {
+                        return run(st, server, sender, "abandonallclaims", &["confirm".to_owned()]);
+                    }
+                    let n = st.book.claims.iter().filter(|cl| &cl.owner == k).count();
+                    if n == 0 {
+                        return vec!["&eVoce nao tem nenhum terreno.".to_owned()];
+                    }
+                    return vec![format!(
+                        "&c&lApagar todos os seus terrenos ({n})?\n &7Nao da para desfazer. Para confirmar, digite:\n [[&b/claim apagar todos confirmar|/claim apagar todos confirmar |Escreve no chat; voce aperta Enter]]"
+                    )];
                 }
                 "apagar" => {
                     let now = c::now_secs();
@@ -168,7 +184,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 }
                 _ => {}
             }
-            // MINEVATES PATCH: /claim pa gives the dedicated unbreakable claim shovel into an empty main hand with a 5-min persistent cooldown.
+            // MINEVATES PATCH: /claim pa gives the dedicated unbreakable claim shovel into an empty main hand with a short cooldown.
             if arg.eq_ignore_ascii_case("pa") || arg.eq_ignore_ascii_case("ferramenta") || arg.eq_ignore_ascii_case("tool") {
                 if has_exclusive_shovel(p) {
                     return vec![tr(th, "&eคุณมีพลั่วจองที่ดินอยู่แล้ว", "&eVoce ja tem a Pa de Terreno no inventario").to_owned()];
@@ -179,8 +195,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 }
                 let now = c::now_secs();
                 let last = st.ledgers.get(k).map_or(0, |l| l.last_tool);
-                if now < last + 300 {
-                    let rem = last + 300 - now;
+                if now < last + TOOL_SECS {
+                    let rem = last + TOOL_SECS - now;
                     return vec![format!("&eAguarde {rem}s para pegar outra Pa de Terreno")];
                 }
                 p.set_inventory_item(slot, Some(claim_shovel()));
@@ -188,11 +204,11 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 ledger.name = p.get_name();
                 ledger.last_tool = now;
                 st.dirty = true;
-                return vec![tr(th, "&aได้รับพลั่วจองที่ดินแล้ว", "&aVoce recebeu a Pa de Terreno &7(indestrutivel, exclusiva para terrenos)").to_owned()];
+                return vec![tr(th, "&aได้รับพลั่วจองที่ดินแล้ว", "&aVoce recebeu a Pa de Terreno &7(nao precisa guardar: jogou fora, ela some)").to_owned()];
             }
             // MINEVATES PATCH: /claim ver toggles manual nearby claim visualization without holding the shovel.
             if arg.eq_ignore_ascii_case("ver") || arg.eq_ignore_ascii_case("visualizar") || arg.eq_ignore_ascii_case("view") {
-                let holding = is_holding_claim_tool(&st.cfg, p);
+                let holding = holding_exclusive_shovel(p);
                 let session = st.sessions.entry(k.clone()).or_default();
                 let on = !session.radar_on.unwrap_or(st.cfg.border_always);
                 session.radar_on = Some(on);
@@ -318,7 +334,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
         "abandonallclaims" => {
             let Some((k, ..)) = &spot else { return ingame() };
             if arg != "confirm" {
-                return vec![format!("&e{} &f/abandonallclaims confirm", tr(th, "ยกเลิกที่ดินทั้งหมดของคุณ พิมพ์", "Isso remove todos os seus Terrenos. Digite"))];
+                return vec![format!("&e{} &f/claim apagar todos confirmar", tr(th, "ยกเลิกที่ดินทั้งหมดของคุณ พิมพ์", "Isso remove todos os seus Terrenos. Digite"))];
             }
             let n = st.book.remove_all(k);
             st.dirty = true;
@@ -340,7 +356,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 t => t,
             };
             if target.is_empty() || !(valid_target(&target) || (verb == "untrust" && target == "all")) {
-                return vec![format!("&e{}: &f/{verb} <{}|clan|public>", tr(th, "วิธีใช้", "Uso"), tr(th, "ชื่อผู้เล่น", "jogador"))];
+                let new = if verb == "untrust" { "remover" } else { "amigo" };
+                return vec![format!("&e{}: &f/claim {new} <{}|cla|publico>", tr(th, "วิธีใช้", "Uso"), tr(th, "ชื่อผู้เล่น", "nome"))];
             }
             let Some(cl) = st.book.get_mut(id) else { return no_claim() };
             let line = match verb {
@@ -501,7 +518,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
         },
         _ => vec![
             format!("&eClaims: {}", tr(th, "คลิกขวาสองมุมด้วยพลั่วจองที่ดิน (/claim pa) เพื่อจองที่ดิน คลิกด้วยไม้ (stick) เพื่อดูเจ้าของ", "clique com o botao direito em dois cantos com a Pa de Terreno (/claim pa) para criar um Terreno, ou use um graveto para inspecionar")),
-            format!("&f/claim [{}|pa|ver|max|cancelar] &7| &f/abandonclaim &7| &f/trust &7| &f/containertrust &7| &f/accesstrust &7| &f/untrust &7| &f/trustlist &7| &f/claimslist &7| &f/claimexplosions", tr(th, "รัศมี", "raio")),
+            "&f/claim [max|criar|pa|ver|cancelar|info|lista|amigo|remover|explosoes|apagar]".to_owned(),
         ],
     }
 }
@@ -559,40 +576,32 @@ pub(super) fn register(context: &Context) {
     // No `.suggest()`: Pumpkin 0.2.2 panics when a console that is a TTY asks a WASM plugin for suggestions.
     // MINEVATES PATCH: static Brigadier literals and named arguments give native Tab autocomplete safely.
     let greedy = |name: &str| CommandNode::argument(name, &ArgumentType::String(StringType::Greedy));
-    let mut root = Command::new(&[NS.to_owned()], "Claims").execute(Cmd::plain(NS, "args"));
-    for sub in PLAYER_VERBS.iter().copied().chain(std::iter::once("version")) {
-        root = root.then(
-            CommandNode::literal(sub)
-                .execute(Cmd::fixed(NS, sub))
-                .then(greedy("args").execute(Cmd::fixed(NS, sub))),
-        );
-    }
+    let mut root = Command::new(&[NS.to_owned()], "Terrenos. Use /claim ajuda").execute(Cmd::plain(NS, "args"));
+    // MINEVATES PATCH: Tab after `/claims` does not teach the old verbs; `/claims trust <name>` and the others still work
+    // through the free text below, and players are shown `/claim`.
+    root = root.then(CommandNode::literal("version").execute(Cmd::fixed(NS, "version")));
     root = root.then(greedy("args").execute(Cmd::plain(NS, "args")));
     context.register_command(root, &format!("{NS}:claim"));
 
-    for verb in PLAYER_VERBS {
-        let mut cmd = Command::new(&[(*verb).to_owned()], "Claims").execute(Cmd::plain(verb, "args"));
-        let (literals, arg_name): (&[&str], &str) = match *verb {
-            "claim" => (&["ajuda", "max", "cancelar", "pa", "ver", "info", "lista", "explosoes"], "tamanho"),
-            "abandonallclaims" => (&["confirm"], "args"),
-            "trust" | "containertrust" | "accesstrust" => (&["clan", "public"], "jogador"),
-            "untrust" => (&["clan", "public", "all"], "jogador"),
-            _ => (&[], "args"),
-        };
-        for lit in literals {
-            cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed(verb, lit)));
-        }
-        if *verb == "claim" {
-            for (lit, arg_key) in [("criar", "tamanho"), ("amigo", "jogador"), ("remover", "jogador"), ("apagar", "confirmar"), ("confirmar", "previa")] {
-                let with_arg = Cmd { verb, fixed: Some(lit), arg_key };
-                cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed(verb, lit)).then(greedy(arg_key).execute(with_arg)));
-            }
-        }
-        cmd = cmd.then(greedy(arg_name).execute(Cmd::plain(verb, arg_name)));
-        context.register_command(cmd, &format!("{NS}:claim"));
+    // MINEVATES PATCH: the one command players are shown; the old ones are caught by `OnOldCommand`
+    let mut cmd = Command::new(&["claim".to_owned()], "Protege a sua base. Todos os comandos: /claim ajuda").execute(Cmd::plain("claim", "args"));
+    for lit in ["ajuda", "max", "cancelar", "pa", "ver", "info", "lista", "explosoes"] {
+        cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed("claim", lit)));
     }
+    for (lit, arg_key) in [("criar", "tamanho"), ("amigo", "jogador"), ("remover", "jogador"), ("apagar", "confirmar"), ("confirmar", "previa")] {
+        let with_arg = Cmd { verb: "claim", fixed: Some(lit), arg_key };
+        cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed("claim", lit)).then(greedy(arg_key).execute(with_arg)));
+    }
+    cmd = cmd.then(greedy("tamanho").execute(Cmd::plain("claim", "tamanho")));
+    context.register_command(cmd, &format!("{NS}:claim"));
     for verb in ADMIN_VERBS {
-        let cmd = Command::new(&[(*verb).to_owned()], "Claims")
+        let about = match *verb {
+            "deleteclaim" => "Staff: apaga o terreno onde voce esta",
+            "ignoreclaims" => "Staff: liga ou desliga mexer em qualquer terreno",
+            "adjustclaimblocks" => "Staff: muda o saldo de blocos de um jogador",
+            _ => "Staff: passa o terreno para outro jogador",
+        };
+        let cmd = Command::new(&[(*verb).to_owned()], about)
             .execute(Cmd::plain(verb, "args"))
             .then(greedy("args").execute(Cmd::plain(verb, "args")));
         context.register_command(cmd, &format!("{NS}:admin"));

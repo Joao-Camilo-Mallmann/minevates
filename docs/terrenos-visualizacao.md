@@ -12,7 +12,7 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
 5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois do botão **[CRIAR]** no chat (ou de `/claim confirmar`), em até 60 segundos.
 6. **Barra de ação com dono e clã:** ao entrar em um terreno, a barra acima dos corações mostra quem é o dono, a tag do clã e se o terreno é seu, do seu clã, de amigo ou de outro jogador.
-7. **Autocomplete no Tab:** `/claim` sozinho mostra um menu curto, com botões: passe o mouse para ver o que cada um faz. As opções de amigo e de apagar só aparecem dentro do seu terreno. Digitar `/claim `, `/claims `, `/trust ` ou `/untrust ` e apertar `Tab` completa os subcomandos e opções automaticamente.
+7. **Autocomplete no Tab:** `/claim` sozinho mostra um menu curto, com botões: passe o mouse para ver o que cada um faz. `/claim ajuda` explica todos os comandos, um por linha. As opções de amigo e de apagar só aparecem dentro do seu terreno. Digitar `/claim ` e apertar `Tab` completa os subcomandos.
 
 ---
 
@@ -33,7 +33,7 @@ Nas falhas aparece o chão de verdade, que pode ser quebrado por quem tem permis
 
 Com `border-blocks = false` voltam as bordas de partículas, com formatos diferentes por relação.
 
-- **Membros do mesmo clã:** terrenos de colegas do mesmo clã já aparecem automaticamente na categoria de clã (visualmente diferenciados e identificados na barra de ação). A permissão de construir ou abrir baús continua dependendo do `/trust clan`.
+- **Membros do mesmo clã:** terrenos de colegas do mesmo clã já aparecem automaticamente na categoria de clã (visualmente diferenciados e identificados na barra de ação). A permissão de construir ou abrir baús continua dependendo do `/claim amigo cla`.
 - **Debaixo da terra:** a linha fica na superfície, então a mais de 8 blocos de profundidade ela não aparece; a barra de ação continua dizendo de quem é o terreno.
 - **Capim, flor, árvore e neve:** a linha fica no chão de verdade, por baixo de capim, flor, plantação e copa de árvore, e a planta continua lá. Onde há uma camada de neve, a linha vira um tapete colorido no lugar da neve. Em água, laje, baú e plantação (terra arada) a coluna fica sem linha.
 - **E o graveto?** O graveto (`stick`) continua funcionando como antes: clique direito em um bloco para ver no chat de quem é o terreno e acender a linha dele por 20 segundos.
@@ -50,7 +50,7 @@ Com `border-blocks = false` voltam as bordas de partículas, com formatos difere
    - Quer desistir no meio? Clique direito de novo no 1º canto ou digite `/claim cancelar`.
 4. **Aumentar ou diminuir um terreno:** clique direito exatamente em um dos cantos do seu terreno, ande até a nova posição (acompanhando a prévia) e clique direito para confirmar.
 
-5. **Outros comandos** (os antigos, como `/trust` e `/abandonclaim`, continuam funcionando):
+5. **Outros comandos:**
 
 | Comando | O que faz |
 |---|---|
@@ -59,13 +59,14 @@ Com `border-blocks = false` voltam as bordas de partículas, com formatos difere
 | `/claim amigo <nome>` | Deixa construir (`bau` ou `porta` no fim limita a baús ou portas) |
 | `/claim remover <nome>` | Tira a permissão (`todos` tira de todo mundo) |
 | `/claim apagar` | Apaga o terreno onde você está, depois do botão **[CONFIRMAR]** |
+| `/claim apagar todos` | Apaga todos os seus terrenos, depois de digitar a confirmação |
 
 ---
 
 ## Avisos importantes (para evitar problemas)
 
 - **A Pá de Terreno não serve para mais nada:** ela não quebra blocos, não machuca ninguém, não abre caminho na terra e não apaga fogueira. Na mão esquerda (secundária) ela não faz nada: não mostra linhas nem barra, não marca cantos e não mexe no chão. Também não atrapalha você de minerar, comer ou abrir baús com a mão principal.
-- **Não dá para dropar, guardar nem derreter a pá:** para impedir que alguém pegue várias pás e derreta na fornalha para farmar ouro (ou lote o chão de itens), a pá não pode ser jogada no chão (nem pela tecla `Q` dentro do inventário ou na grade 2×2), some ao morrer (se `keepInventory` estiver desligado) e não pode ser colocada em baús, ender chests, fornalhas, funis ou bigornas. Além disso, o `/claim pa` tem espera de **5 minutos** entre um pedido e outro.
+- **A pá é descartável:** jogou fora, ela some na hora e não fica no chão para ninguém pegar. Precisou de novo, é só usar `/claim pa`. Por isso ela também não pode ser guardada em baú, ender chest, fornalha, funil ou bigorna, e some ao morrer (se `keepInventory` estiver desligado). Assim ninguém junta pás para derreter e farmar ouro.
 - **Sem poluição nem lag:** a visualização por proximidade só liga quando você segura a Pá de Terreno (ou ativa `/claim ver`), mostra apenas o terreno atual e os vizinhos adjacentes (ou terrenos até 16 blocos em área livre), atualiza de forma contínua e fatiada por jogador e mostra tudo só para você. Ao guardar a pá (com `/claim ver` desligado), a tela limpa sozinha.
 
 ---
@@ -76,12 +77,11 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 ### Pá de Terreno
 
-- `/claim pa` só entrega com a **mão principal vazia** e para quem ainda não tem uma pá. Entre um pedido e outro há **5 minutos** de espera, que continuam valendo depois de morrer ou sair do servidor.
+- `/claim pa` só entrega com a **mão principal vazia** e para quem ainda não tem uma pá. Entre um pedido e outro há **5 segundos** de espera.
 - A pá não quebra blocos, não dá dano, não interage com animais nem entidades, não abre caminho na terra e não apaga fogueira.
-- Não dá para jogar fora (`Q`, arrastar para fora da janela ou pôr na grade 2×2) nem guardar em baú, ender chest, fornalha, funil ou bigorna.
+- Jogar fora (`Q` na mão, `Q` no inventário ou arrastar para fora da janela) apaga a pá. Quando ela é arrastada para fora, o servidor a remove no tick seguinte (0,05 s). Não dá para guardar em baú, ender chest, fornalha, funil ou bigorna, pôr na grade 2×2 nem pendurar em moldura ou suporte de armadura.
 - Ao morrer, a pá some. Com `keepInventory` ligado, ela fica.
-- A pá de ouro comum não marca mais cantos (`exclusive-tool = true`). Por isso o `/kit terreno`, que dava uma, foi retirado. Quem clica no chão com a pá comum vê um aviso na barra ensinando o `/claim pa`, no máximo a cada **30 segundos**; a pá continua abrindo caminho normalmente.
-- Com `exclusive-tool = false`, marcam cantos tanto a pá do `/claim pa` quanto o item de `claim-tool`.
+- **Só a pá do `/claim pa` marca cantos e mostra as linhas.** A pá de ouro comum não marca mais, e nenhuma opção muda isso. Por isso o `/kit terreno`, que dava uma, foi retirado. Quem clica no chão com a pá comum vê um aviso na barra ensinando o `/claim pa`, no máximo a cada **30 segundos**; a pá continua abrindo caminho normalmente.
 - **Mão secundária:** a pá não faz nada ali. Com a mão principal vazia, o clique em terra, grama ou fogueira é recusado, mesmo em área livre. Com outro item na mão principal, o caminho aberto ou a fogueira apagada volta ao normal 2 ticks (0,1 s) depois.
 
 ### Linhas no chão
@@ -129,7 +129,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 - `view-radius = 16` — raio em blocos para exibição de terrenos próximos em área livre ao segurar a pá ou com `/claim ver` (o recorte visual das partículas de prévia e terrenos ativos vai até 32 blocos).
 - `outline-step = 4` — distância base em blocos entre cada partícula na borda (escala automaticamente quando há muitos terrenos).
-- `exclusive-tool = true` — exige a Pá de Terreno (`/claim pa`) em vez de aceitar qualquer pá de ouro comum.
+- `claim-tool = "golden_shovel"` — item antigo de marcar. Clicar no chão com ele só mostra o aviso que ensina o `/claim pa`.
 - `max-particles = 100` — orçamento máximo de pacotes de partículas por jogador por ciclo completo.
 - `refresh-seconds = 1` — duração em segundos (1 a 4) de um ciclo completo fatiado a cada 0,5 s.
 - `adjacent-margin = 4` — distância máxima (em blocos) a partir das bordas do terreno atual para exibir vizinhos adjacentes.

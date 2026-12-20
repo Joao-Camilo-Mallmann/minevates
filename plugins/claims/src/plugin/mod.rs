@@ -20,10 +20,6 @@ mod visual;
 pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(super) const NS: &str = "claims";
 pub(super) const PREFIX: &str = "&8[&bClaims&8]&r ";
-pub(super) const PLAYER_VERBS: &[&str] = &[
-    "claim", "abandonclaim", "abandonallclaims", "trust", "containertrust", "accesstrust", "untrust", "trustlist", "claimslist", "claimlist",
-    "claiminfo", "claimexplosions",
-];
 pub(super) const ADMIN_VERBS: &[&str] = &["deleteclaim", "ignoreclaims", "adjustclaimblocks", "transferclaim"];
 
 /// MINEVATES PATCH: the claim `/claim max` is showing on the ground, waiting for `/claim confirmar`.

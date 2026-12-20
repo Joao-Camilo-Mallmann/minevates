@@ -11,7 +11,7 @@ use pumpkin_plugin_api::Server;
 
 use crate::land::{self, Claim, Ground, Problem};
 
-use super::tool::is_holding_claim_tool;
+use super::tool::holding_exclusive_shovel;
 use super::{CLAN_SHOWN_SECS, Session, State, clan_tag, free, key, same_clan, save, short_problem, tr, try_lock};
 
 /// MINEVATES PATCH: vanilla client particle horizon (`long_distance = false`) for active borders and previews.
@@ -477,7 +477,7 @@ pub(super) fn on_tick(server: Server) {
         let dim = world.get_dimension();
         let pos = p.get_position();
         let (x, y, z) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
-        let holding_tool = is_holding_claim_tool(&st.cfg, p);
+        let holding_tool = holding_exclusive_shovel(p);
         let ignoring = st.ignoring.contains(&k);
         let radar_on = st.sessions.get(&k).and_then(|s| s.radar_on).unwrap_or(st.cfg.border_always);
         {

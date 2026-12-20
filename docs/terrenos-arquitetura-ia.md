@@ -7,7 +7,7 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 ## 1. Mapa de arquivos
 
 - `plugins/claims/src/land.rs` — lógica pura (sem API do Pumpkin), testável via `cargo test -p claims`:
-  - `Config` (`view_radius = 16` clamp `8..=48`, `outline_step = 4` clamp `1..=10`, `exclusive_tool = true`, `max_particles = 100` clamp `20..=200`, `refresh_seconds = 1` clamp `1..=4`, `adjacent_margin = 4` clamp `1..=48`, `center_markers = false`, `border_blocks = false`, `border_always = false`, `pacifico_faixa = 16`; os padrões do código não mudam nada, quem liga `border-blocks` é o `config.toml` do servidor).
+  - `Config` (`view_radius = 16` clamp `8..=48`, `outline_step = 4` clamp `1..=10`, `max_particles = 100` clamp `20..=200`, `refresh_seconds = 1` clamp `1..=4`, `adjacent_margin = 4` clamp `1..=48`, `center_markers = false`, `border_blocks = false`, `border_always = false`, `pacifico_faixa = 16`; os padrões do código não mudam nada, quem liga `border-blocks` é o `config.toml` do servidor).
   - `Line`, `Cell`, `line_cell` (desenho de cada relação contado a partir do canto), `square_around` (tamanho digitado em `/claim criar <n>`), `safe_for_border`, `menu_text` (menu do `/claim`), `max_fits_text` / `max_blocked_text` (textos do `/claim max`); `[[rótulo|/comando|explicação]]` vira botão em `commands::rich`.
   - `Pacifico` e `Book::pacifico_em` (clan pacífico, issue #103).
   - `Ledger` (`accrued`, `bonus`, `last_tool: u64` para cooldown persistente do `/claim pa`).
@@ -40,10 +40,12 @@ As regras de jogo, com todos os números, estão em `docs/terrenos-visualizacao.
 - Componentes: `DataComponent::Unbreakable`, `DataComponent::EnchantmentGlintOverride = [1]`, nome `&6&lPa de Terreno` e lore.
 - **Anti-farm de ouro / anti-duplicação:**
   - `has_exclusive_shovel` checa slots `0..36` e `Hand::Left` (mão secundária).
-  - `OnDrop` (`PlayerDropItemEvent`) cancela drop da pá na mão principal ou via `Q` sobre outro slot do inventário (exceto quando o jogador segura explicitamente uma pá de ouro comum).
-  - `OnInventoryClick` (`InventoryClickEvent`) cancela movimentação/hotbar-swap quando `e.window_type.is_some()` (impede guardar em baú/ender chest ou derreter em fornalha/funil), cancela `ClickType::Drop | ClickType::ControlDrop`, `raw_slot == -999` e a grade 2×2 do inventário (`raw_slot in 0..=4`).
+  - `OnDrop` (`PlayerDropItemEvent`) cancela o drop da pá na mão principal e apaga a pá: nenhum item chega a nascer no chão.
+  - `OnInventoryClick` (`InventoryClickEvent`): `ClickType::Drop | ClickType::ControlDrop` sobre a pá cancela e apaga. Com a pá no cursor e `raw_slot == -999`, o clique segue (um plugin não consegue limpar o cursor) e `remove_thrown_shovel` remove, no tick seguinte, o primeiro item novo perto do jogador. Qualquer outro clique com a pá é cancelado quando `e.window_type.is_some()` ou na grade 2×2 (`raw_slot in 0..=4`).
+  - `OnUseEntity`: com a pá na mão secundária e a principal vazia, moldura, suporte de armadura e allay (`land::takes_items`) não recebem a pá.
   - `OnDeath` (`PlayerDeathEvent`, prioridade `Normal`) remove a pá antes do `graves` (`Lowest`) se `keepInventory` estiver desligado.
-  - `Ledger::last_tool` aplica cooldown persistente de **300 s** por jogador.
+  - `Ledger::last_tool` aplica cooldown persistente de **5 s** (`TOOL_SECS`) por jogador.
+- **Comandos antigos** (`/trust`, `/abandonclaim`, `/claimslist`...): não são registrados, então não saem no `/help` nem no Tab. `OnOldCommand` (`PlayerCommandSendEvent`, `Lowest`) troca o texto por `claims <comando>` (`land::old_command`), e eles continuam valendo para quem digita.
 - **Isolamento de uso:**
   - `OnBreak`: cancela quebra de bloco com a pá.
   - `OnHit`: cancela dano com a pá antes da verificação de PvP/entidades.
@@ -64,7 +66,7 @@ As regras de jogo, com todos os números, estão em `docs/terrenos-visualizacao.
 ## 4. Orçamentos de desempenho (anti-lag)
 
 - **`on_tick` (2 Hz / 10 ticks):**
-  - Visualização por proximidade roda **somente** quando `is_holding_claim_tool(&st.cfg, p)` ou `/claim ver` (`session.radar_on`) está ativo (graveto só exibe no clique via `show`).
+  - Visualização por proximidade roda **somente** quando `holding_exclusive_shovel(p)` ou `/claim ver` (`session.radar_on`) está ativo (graveto só exibe no clique via `show`).
   - Mostra apenas o terreno atual + até 4 vizinhos adjacentes dentro de `adjacent_margin` (4 blocos), ou em área livre até 4 terrenos próximos dentro de `view_radius` (16 blocos), via `Book::visible_claim_indices` (sem clonar `Claim`/`BTreeMap`).
   - Emissão fatiada (*smooth*): cada ciclo de `refresh_seconds` (1..=4 s, padrão **1 s**) é dividido em fatias de 0,5 s (`slice_points` por coordenada fixa do mundo), escalonadas por jogador, com orçamento por fatia `(max_particles / total_slices).max(1)` e recorte de renderização em `PARTICLE_RENDER_DIST = 32`.
   - `max_square_radius` na HUD ao caminhar em área livre é recalculado no máximo a cada 1 s (`full_second`) ou quando `dim`, saldo ou `book.version` mudam.

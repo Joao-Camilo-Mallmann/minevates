@@ -4,7 +4,7 @@ use pumpkin_plugin_api::common::{BlockPos, ClickType, Hand};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
     BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
-    InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerDeathEvent,
+    InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerCommandSendEvent, PlayerDeathEvent,
     PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent,
     SignChangeEvent,
 };
@@ -12,13 +12,12 @@ use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::scheduler::SchedulerExt;
 use pumpkin_plugin_api::wit::pumpkin::plugin::event::EntityInteractionAction;
 use pumpkin_plugin_api::world::BlockFlags;
-use pumpkin_plugin_api::{Context, GameRule, GameRuleValue, Server};
+use pumpkin_plugin_api::{Context, EntityType, GameRule, GameRuleValue, Server};
 
 use crate::land;
 
 use super::tool::{
-    has_exclusive_shovel, held, held_off, holding_exclusive_shovel, holding_plain_golden_shovel, is_exclusive_shovel, is_holding_claim_tool,
-    offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
+    held, held_off, holding_exclusive_shovel, is_exclusive_shovel, offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
 use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
 use super::{CLAN_TRUST_SECS, NS, PREFIX, State, debug, describe, key, now_ms, same_clan, tr, try_lock};
@@ -225,12 +224,12 @@ fn undo_offhand_shovel(server: &Server, p: &Player, (x, y, z): (i32, i32, i32)) 
 /// MINEVATES PATCH: seconds between two reminders about the old shovel.
 const HINT_SECS: u64 = 30;
 
-/// MINEVATES PATCH: `claim-tool` marked corners before `exclusive-tool`, and players still click with it: say which shovel
+/// MINEVATES PATCH: `claim-tool` used to mark corners, and players still click with it: say which shovel
 /// does it now. The click itself goes on as usual.
 fn hint_old_tool(p: &Player, item: &str) {
     let Some(mut guard) = try_lock() else { return };
     let Some(st) = guard.as_mut() else { return };
-    if !st.cfg.exclusive_tool || item != st.cfg.claim_tool {
+    if item != st.cfg.claim_tool {
         return;
     }
     let now = c::now_secs();
@@ -269,7 +268,7 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
         let (x, y, z) = (at.x, at.y, at.z);
         let item = held(p);
         let (tool, stick) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
-            Some(st) => (is_holding_claim_tool(&st.cfg, p), item == st.cfg.inspect_tool),
+            Some(st) => (main_ex, item == st.cfg.inspect_tool),
             None => {
                 if main_ex || (off_ex && land::shovel_changes(&e.block)) {
                     e.cancelled = true;
@@ -279,9 +278,7 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
         };
         if tool || stick {
             if tool && !p.has_permission(&format!("{NS}:claim")) {
-                if main_ex {
-                    e.cancelled = true;
-                }
+                e.cancelled = true;
                 return e;
             }
             e.cancelled = true;
@@ -571,6 +568,14 @@ impl EventHandler<PlayerInteractEntityEvent> for OnUseEntity {
             e.cancelled = true;
             return e;
         }
+        // With the main hand empty the game uses the other one: the shovel would hang in the frame
+        if held(&e.player).is_empty()
+            && offhand_exclusive_shovel(&e.player)
+            && nearby(&e.player, e.entity_id, 8.0).is_some_and(|(kind, ..)| land::takes_items(&kind))
+        {
+            e.cancelled = true;
+            return e;
+        }
         let on = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_entities && !st.book.claims.is_empty());
         if !on {
             return e;
@@ -624,30 +629,58 @@ impl EventHandler<PlayerInteractEntityEvent> for OnFeed {
     }
 }
 
-/// MINEVATES PATCH: prevent dropping the exclusive claim shovel (hotbar Q, inventory Q, cursor drop, or 2x2 craft slot).
+/// MINEVATES PATCH: the claim shovel is disposable: thrown away, it is gone and never lies on the ground.
+fn shovel_gone(p: &Player) {
+    debug(&format!("{}: Pa de Terreno jogada fora, apagada", p.get_name()));
+    c::action_bar(p, "&eA Pa de Terreno sumiu. Para pegar outra: &f/claim pa");
+}
+
+/// MINEVATES PATCH: the Q key with the claim shovel in the hand.
 struct OnDrop;
 impl EventHandler<PlayerDropItemEvent> for OnDrop {
     fn handle(&self, _server: Server, mut e: Data<PlayerDropItemEvent>) -> Data<PlayerDropItemEvent> {
-        if land::short(&e.item_name).eq_ignore_ascii_case("golden_shovel")
-            && (holding_exclusive_shovel(&e.player) || (!holding_plain_golden_shovel(&e.player) && has_exclusive_shovel(&e.player)))
-        {
+        if !e.cancelled && holding_exclusive_shovel(&e.player) {
             e.cancelled = true;
-            debug(&format!("{}: drop da Pa de Terreno bloqueado, item reenviado ao jogo", e.player.get_name()));
-            // The client already took it out of the hand when Q was pressed and the server does not say it stayed
-            let slot = e.player.get_selected_slot();
-            if let Some(stack) = e.player.get_inventory_item(slot) {
-                e.player.set_inventory_item(slot, Some(stack));
-            }
-            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
+            e.player.set_inventory_item(e.player.get_selected_slot(), None);
+            shovel_gone(&e.player);
         }
         e
     }
 }
 
-/// MINEVATES PATCH: prevent storing/smelting the exclusive claim shovel in containers, 2x2 craft grid, or dropping from inventory/cursor.
+/// Ids of the items on the ground right around a player.
+fn items_near(p: &Player) -> Vec<u32> {
+    let near = p.as_entity().get_nearby_entities(4.0, 4.0, 4.0);
+    near.into_iter().filter(|x| matches!(x.get_type(), EntityType::Item)).map(|x| x.get_id()).collect()
+}
+
+/// MINEVATES PATCH: a plugin cannot empty the mouse cursor, so the shovel dragged out of the window does leave it. It is the
+/// first new item around the player, and goes away in the next tick, long before anyone can pick it up (40 ticks).
+fn remove_thrown_shovel(server: &Server, p: &Player) {
+    let before = items_near(p);
+    let name = p.get_name();
+    server.schedule_delayed_task(1, move |server| {
+        let Some(p) = server.get_all_players().into_iter().find(|p| p.get_name() == name) else { return };
+        let Some(id) = items_near(&p).into_iter().filter(|id| !before.contains(id)).min() else { return };
+        for item in p.as_entity().get_nearby_entities(4.0, 4.0, 4.0) {
+            if item.get_id() == id {
+                item.remove();
+            }
+        }
+        shovel_gone(&p);
+    });
+}
+
+/// MINEVATES PATCH: the claim shovel goes nowhere but the player's own slots: no container, furnace or 2x2 craft grid.
+/// Thrown out of the inventory, it is gone.
 struct OnInventoryClick;
 impl EventHandler<InventoryClickEvent> for OnInventoryClick {
-    fn handle(&self, _server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
+    fn handle(&self, server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
+        if e.cancelled {
+            return e;
+        }
+        let on_slot = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel);
+        let on_cursor = e.cursor.as_ref().is_some_and(is_exclusive_shovel);
         let hotbar_exclusive = u8::try_from(e.hotbar_button)
             .ok()
             .filter(|&b| b < 9)
@@ -656,23 +689,16 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             .is_some_and(is_exclusive_shovel);
         // The F key over a slot swaps it with the off hand, as button 40
         let offhand_swap = e.hotbar_button == 40 && offhand_exclusive_shovel(&e.player);
-        let touches_exclusive = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel)
-            || e.cursor.as_ref().is_some_and(is_exclusive_shovel)
-            || hotbar_exclusive
-            || offhand_swap;
-        if !touches_exclusive {
-            return e;
-        }
-        if matches!(e.click_type, ClickType::Drop | ClickType::ControlDrop)
-            || (e.raw_slot == -999 && e.cursor.as_ref().is_some_and(is_exclusive_shovel))
-            || (e.window_type.is_none() && (0..=4).contains(&e.raw_slot))
-        {
+        if on_slot && matches!(e.click_type, ClickType::Drop | ClickType::ControlDrop) {
             e.cancelled = true;
-            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser dropada");
-        } else if e.window_type.is_some() {
+            strip_exclusive_shovel(&e.player);
+            shovel_gone(&e.player);
+        } else if on_cursor && e.raw_slot == -999 {
+            remove_thrown_shovel(&server, &e.player);
+        } else if (on_slot || on_cursor || hotbar_exclusive || offhand_swap) && (e.window_type.is_some() || (0..=4).contains(&e.raw_slot)) {
             e.cancelled = true;
             debug(&format!("{}: clique com a Pa de Terreno em outro inventario bloqueado", e.player.get_name()));
-            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser guardada ou derretida");
+            c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser guardada. Para se livrar dela, jogue fora");
         }
         e
     }
@@ -721,6 +747,20 @@ impl EventHandler<PlayerChangedWorldEvent> for OnWorldChange {
     }
 }
 
+/// MINEVATES PATCH: `/trust` and the other old commands are hidden, not gone.
+struct OnOldCommand;
+impl EventHandler<PlayerCommandSendEvent> for OnOldCommand {
+    fn handle(&self, _server: Server, mut e: Data<PlayerCommandSendEvent>) -> Data<PlayerCommandSendEvent> {
+        // A player at the login prompt types a password: never touch that line
+        if !e.cancelled && !c::awaiting_login(&e.player) {
+            if let Some(line) = land::old_command(&e.command) {
+                e.command = line;
+            }
+        }
+        e
+    }
+}
+
 struct OnLeave;
 impl EventHandler<PlayerLeaveEvent> for OnLeave {
     fn handle(&self, _server: Server, e: Data<PlayerLeaveEvent>) -> Data<PlayerLeaveEvent> {
@@ -758,6 +798,8 @@ pub(super) fn register(context: &Context) -> Result<(), String> {
     context.register_event_handler(OnDeath, EventPriority::Normal, true)?;
     context.register_event_handler(OnRespawn, EventPriority::Normal, false)?;
     context.register_event_handler(OnWorldChange, EventPriority::Normal, false)?;
+    // Last, so an alias of Basics to an old command works too
+    context.register_event_handler(OnOldCommand, EventPriority::Lowest, true)?;
     context.register_event_handler(OnLeave, EventPriority::Normal, false)?;
     Ok(())
 }
