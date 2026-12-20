@@ -22,7 +22,7 @@ A=$W/Alice.log B=$W/Bob.log E=$W/Eve.log
 confere "login: pede cadastro ao entrar" grep -q "Digite /register" "$A"
 confere "login: cadastro feito" grep -q "Cadastro feito" "$A"
 confere "basics: tutorial de boas-vindas" grep -q "Bem-vindo ao Minevates, Alice" "$A"
-confere "basics: tutorial fala do /trust clan" grep -q "trust clan" "$A"
+confere "basics: tutorial ensina o /claim amigo" grep -q "Deixe amigos construir: /claim amigo" "$A"
 confere "rewards: avisa da recompensa diaria" grep -q "recompensa diaria" "$A"
 confere "clans: cria o clan" grep -q "Clan \[MVT\] criado" "$A"
 confere "clans: convite chega" grep -q "te convidou para o clan \[MVT\]" "$B"
@@ -31,7 +31,7 @@ confere "clans: chat com a tag do clan" grep -q "\[MVT\] Bob: bob fala" "$E"
 confere "basics: chat de perto" grep -q "\[P\].*perto de voce" "$B"
 confere "basics: /tpa" grep -q "Pedido enviado para Alice" "$B"
 confere "basics: /balance responde" grep -qi "saldo\|pilas" "$A"
-confere "scripts: /clantutorial" grep -q "trust clan" <(grep -A40 "cmd clantutorial\|Clans" "$A")
+confere "scripts: /clantutorial" grep -q "Terreno: /claim amigo cla" "$A"
 confere "eventos: /evento responde" grep -qi "evento" <(grep "^CHAT" "$A" | tail -15)
 confere "graves: /grave responde" grep -q "\[Graves\]" "$B"
 confere "claims: Bob (clan, com /trust clan) quebra no terreno" tem "execute unless block 1002 119 1002 minecraft:stone" "Test passed"

@@ -25,7 +25,7 @@ const TOOL_SECS: u64 = 5;
 
 /// MINEVATES PATCH: a chat line with its `[[label|/command|what it does]]` parts as buttons. A command ending in a space
 /// still needs a word from the player, so it goes to the chat box instead of running.
-fn rich(text: &str) -> TextComponent {
+pub(super) fn rich(text: &str) -> TextComponent {
     let mut parts = text.split("[[");
     let mut out = TextComponent::text("").add_child(c::color(parts.next().unwrap_or_default()));
     for part in parts {
@@ -56,10 +56,7 @@ fn create(st: &mut State, p: &Player, k: &str, dim: &str, a: (i32, i32), b: (i32
             vec![if th {
                 format!("&aจองที่ดินแล้ว {w}x{d} &7· บล็อกจองเหลือ &f{}", free(st, k))
             } else {
-                format!(
-                    "&a&lTerreno criado: {w} x {d}\n &7Saldo: &f{} blocos\n &7So voce constroi aqui. [[&b[DEIXAR UM AMIGO CONSTRUIR]|/claim amigo ]]",
-                    land::thousands(free(st, k))
-                )
+                land::created_text(w, d, free(st, k))
             }]
         }
         Err(e) => vec![problem(th, &e)],

@@ -127,11 +127,11 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 ## Configurações para a administração (`server/plugins/data/claims/config.toml`)
 
-- `view-radius = 16` — raio em blocos para exibição de terrenos próximos em área livre ao segurar a pá ou com `/claim ver` (o recorte visual das partículas de prévia e terrenos ativos vai até 32 blocos).
-- `outline-step = 4` — distância base em blocos entre cada partícula na borda (escala automaticamente quando há muitos terrenos).
+- `view-radius = 16` — raio em blocos para exibição de terrenos próximos em área livre ao segurar a pá ou com `/claim ver` (de cada vizinho e da prévia, só aparece o pedaço a até 32 blocos do jogador).
+- `outline-step = 4` — só com `border-blocks = false`: distância base em blocos entre cada partícula na borda (escala automaticamente quando há muitos terrenos).
 - `claim-tool = "golden_shovel"` — item antigo de marcar. Clicar no chão com ele só mostra o aviso que ensina o `/claim pa`.
-- `max-particles = 100` — orçamento máximo de pacotes de partículas por jogador por ciclo completo.
-- `refresh-seconds = 1` — duração em segundos (1 a 4) de um ciclo completo fatiado a cada 0,5 s.
+- `max-particles = 100` — só com `border-blocks = false`: orçamento máximo de pacotes de partículas por jogador por ciclo completo.
+- `refresh-seconds = 1` — só com `border-blocks = false`: duração em segundos (1 a 4) de um ciclo completo de partículas, fatiado a cada 0,5 s.
 - `adjacent-margin = 4` — distância máxima (em blocos) a partir das bordas do terreno atual para exibir vizinhos adjacentes.
 - `border-blocks = true` — linha de vidro no chão, sem partículas. É o padrão, mesmo num `config.toml` antigo, sem esta opção. **Se as linhas pesarem ou confundirem:** ponha `false` e use `/claims reload`. As bordas voltam a ser de partículas na hora, sem reiniciar.
 - `border-always = false` — com `true`, as linhas já começam ligadas para todo mundo; `/claim ver` desliga.
@@ -141,6 +141,6 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 ## Por que essas decisões foram tomadas
 
-- **Adjacência curta (`adjacent-margin = 4`):** em regiões com muitos terrenos próximos, exibir apenas o terreno atual e os vizinhos a até 4 blocos evita poluição visual e concentra o orçamento de partículas onde realmente importa (não invadir a divisa do vizinho).
+- **Adjacência curta (`adjacent-margin = 4`):** em regiões com muitos terrenos próximos, exibir apenas o terreno atual e os vizinhos a até 4 blocos evita poluição visual e concentra o desenho onde realmente importa (não invadir a divisa do vizinho).
 - **Marcador central opcional (`center-markers = false`):** mantém o foco 100% nas extremidades (*outlined*), evita chamadas extras de `get_top_block_y`/`get_block` e pacotes `send_block_change` no tick, e impede que jogadores confundam blocos falsos (como diamante/ouro) com minérios reais no meio da base — mas preserva a opção no `config.toml` caso a administração queira reativar.
-- **Parede *outlined* de 3 blocos (`Y-1`, `Y`, `Y+1`) + emissão *smooth*:** acompanha a camada do jogador com 1 pacote por ponto (`count = 3`) e envia em fatias a cada 0,5 s (`refresh-seconds = 1`), eliminando rajadas de rede e o pisca-pisca sem precisar consultar a superfície do mundo.
+- **No modo de partículas (`border-blocks = false`), parede *outlined* de 3 blocos (`Y-1`, `Y`, `Y+1`) + emissão *smooth*:** acompanha a camada do jogador com 1 pacote por ponto (`count = 3`) e envia em fatias a cada 0,5 s (`refresh-seconds = 1`), eliminando rajadas de rede e o pisca-pisca sem precisar consultar a superfície do mundo.

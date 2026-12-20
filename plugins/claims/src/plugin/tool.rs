@@ -120,14 +120,19 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
             Ok(id) => {
                 st.dirty = true;
                 st.ledgers.entry(k.clone()).or_default().name = name;
-                if let Some(cl) = st.book.claims.iter().find(|cl| cl.id == id).cloned() {
-                    show(st, p, &cl);
+                let made = st.book.claims.iter().find(|cl| cl.id == id).cloned();
+                if let Some(cl) = &made {
+                    show(st, p, cl);
                 }
-                format!(
-                    "&a{} &7· {} &f{} &7· {}",
-                    tr(th, "จองที่ดินแล้ว", "Terreno criado"), tr(th, "บล็อกจองเหลือ", "blocos de Terreno restantes"), free(st, &k),
-                    tr(th, "ให้เพื่อนสร้างได้ด้วย /trust <ชื่อ>", "deixe um amigo construir com /claim amigo <nome>")
-                )
+                // MINEVATES PATCH: the same lines as a claim made by command
+                match made {
+                    Some(cl) if !th => land::created_text(cl.x2 - cl.x1 + 1, cl.z2 - cl.z1 + 1, free(st, &k)),
+                    _ => format!(
+                        "&a{} &7· {} &f{} &7· {}",
+                        tr(th, "จองที่ดินแล้ว", "Terreno criado"), tr(th, "บล็อกจองเหลือ", "blocos de Terreno restantes"), free(st, &k),
+                        tr(th, "ให้เพื่อนสร้างได้ด้วย /trust <ชื่อ>", "deixe um amigo construir com /claim amigo <nome>")
+                    ),
+                }
             }
             Err(e) => problem(th, &e),
         }
@@ -150,6 +155,7 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
             }
         }
     };
-    super::debug(&format!("{} clicou com a pa em {x},{z}: {}", p.get_name(), c::plain(&line)));
-    c::tell(p, &format!("{PREFIX}{line}"));
+    super::debug(&format!("{} clicou com a pa em {x},{z}: {}", p.get_name(), c::plain(&land::unmark(&line)).replace('\n', " |")));
+    // MINEVATES PATCH: through `rich`, so the button of a new claim can be clicked
+    p.send_system_message(super::commands::rich(&format!("{PREFIX}{line}")), false);
 }

@@ -8,7 +8,7 @@ DADOS=$(mktemp -d); mkdir "$DADOS/claims"
 servidor claims
 rm -rf "$DADOS"
 bot Alice "wait 12; place 2 120 0 1 0; wait 2; closewin; wait 1; chat passo-1; wait 1; place 2 119 2 1 0; wait 2; chat passo-2; wait 1; place 2 119 3 1 0; wait 2; chat passo-3
-; wait 30; place 2 119 4 1 0; wait 2; chat passo-4; wait 8; cmd claim pa; wait 32; place 3 119 2 1 0; wait 2; chat passo-5; wait 10; quit"
+; wait 30; place 2 119 4 1 0; wait 2; chat passo-4; wait 8; cmd claim pa; wait 32; place 3 119 2 1 0; wait 2; chat passo-5; wait 1; cmd tp Alice -7.5 120 -8.5; wait 2; place -8 119 -9 1 0; wait 2; chat passo-6; wait 10; quit"
 c "op Alice"; c "gamemode survival Alice"; c "tp Alice 0.5 120 2.5"
 c "fill -10 119 -10 10 119 10 minecraft:dirt"; c "fill -10 120 -10 10 126 10 minecraft:air"; c "setblock 2 120 0 minecraft:chest"
 c "item replace entity Alice weapon.mainhand with minecraft:golden_shovel"
@@ -24,4 +24,7 @@ ate 4; confere "30 segundos depois: avisa de novo" avisos 4 2
 c "clear Alice"
 ate 5; confere "Alice clicou com a Pa de Terreno" grep -q "Primeiro canto" "$W/Alice.log"
 confere "com a Pa de Terreno: sem aviso" avisos 5 2
+# criado com a pa, o terreno e anunciado com as mesmas linhas do /claim criar (antes, uma linha so, sem tamanho)
+ate 6; confere "terreno criado com a pa: tamanho e saldo, como no comando" eval 'grep -q "Terreno criado: 12 x 12" "$W/Alice.log" && grep -q "Saldo: 2\.3[0-9][0-9] blocos" "$W/Alice.log"'
+confere "terreno criado com a pa: botao do amigo" grep -q "DEIXAR UM AMIGO CONSTRUIR" "$W/Alice.log"
 fim

@@ -774,6 +774,15 @@ pub fn help_text() -> String {
     out
 }
 
+/// MINEVATES PATCH: what a player reads after creating a claim, by command or with the shovel: size, balance left
+/// and the button for a friend.
+pub fn created_text(width: i32, depth: i32, left: i64) -> String {
+    format!(
+        "&a&lTerreno criado: {width} x {depth}\n &7Saldo: &f{} blocos\n &7So voce constroi aqui. [[&b[DEIXAR UM AMIGO CONSTRUIR]|/claim amigo ]]",
+        thousands(left)
+    )
+}
+
 /// MINEVATES PATCH: `/claim max` when a claim fits: size, cost, what stops it from being bigger, and the
 /// buttons that create it or give up. `neighbor` is whose claim is in the way (`None` = the balance is).
 /// The button carries the code of its own preview (`preview_code`).
@@ -1562,6 +1571,7 @@ mod tests {
         assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));
         assert_eq!(unmark("a [[&b[SIM]|/x y]] b [[c|/d]]"), "a &b[SIM] b c");
         assert_eq!(unmark("sem botao"), "sem botao");
+        assert_eq!(unmark(&created_text(12, 20, 2260)), "&a&lTerreno criado: 12 x 20\n &7Saldo: &f2.260 blocos\n &7So voce constroi aqui. &b[DEIXAR UM AMIGO CONSTRUIR]");
     }
 
     #[test]
