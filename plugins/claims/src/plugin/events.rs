@@ -1,9 +1,11 @@
 //! Protection event handlers for Claims. MINEVATES PATCH: split out of `plugin.rs`.
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use mcsv_common as c;
 use pumpkin_plugin_api::common::{BlockPos, ClickType, Hand};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
-    BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
+    BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EntitySpawnEvent, EventHandler, EventPriority, FromIntoEvent,
     InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerCommandSendEvent, PlayerDeathEvent,
     PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent,
     SignChangeEvent,
@@ -648,34 +650,62 @@ impl EventHandler<PlayerDropItemEvent> for OnDrop {
     }
 }
 
-/// Ids of the items on the ground right around a player.
-fn items_near(p: &Player) -> Vec<u32> {
-    let near = p.as_entity().get_nearby_entities(4.0, 4.0, 4.0);
-    near.into_iter().filter(|x| matches!(x.get_type(), EntityType::Item)).map(|x| x.get_id()).collect()
+/// MINEVATES PATCH: a click outside the window with the claim shovel on the cursor, waiting for the item it throws.
+struct Thrown {
+    who: String,
+    /// Where the server puts an item leaving this player's hand.
+    at: (f64, f64, f64),
+    until_ms: u64,
 }
 
-/// MINEVATES PATCH: a plugin cannot empty the mouse cursor, so the shovel dragged out of the window does leave it. It is the
-/// first new item around the player, and goes away in the next tick, long before anyone can pick it up (40 ticks).
-fn remove_thrown_shovel(server: &Server, p: &Player) {
-    let before = items_near(p);
-    let name = p.get_name();
-    server.schedule_delayed_task(1, move |server| {
-        let Some(p) = server.get_all_players().into_iter().find(|p| p.get_name() == name) else { return };
-        let Some(id) = items_near(&p).into_iter().filter(|id| !before.contains(id)).min() else { return };
-        for item in p.as_entity().get_nearby_entities(4.0, 4.0, 4.0) {
-            if item.get_id() == id {
-                item.remove();
+/// Apart from `STATE`, so that an item appearing in the world costs one look at an empty list.
+static THROWN: Mutex<Vec<Thrown>> = Mutex::new(Vec::new());
+
+/// Never held during a call to the server, which may come back into another handler.
+fn thrown() -> MutexGuard<'static, Vec<Thrown>> {
+    THROWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// MINEVATES PATCH: a plugin cannot empty the mouse cursor, so the shovel does leave it. Pumpkin throws it right after this
+/// event, in the same call, and `OnItemThrown` stops it there. The start of a drag inside the window looks just like this
+/// click but throws nothing: the next click forgets it.
+fn expect_thrown_shovel(p: &Player) {
+    let eye = p.as_entity().get_eye_position();
+    thrown().push(Thrown { who: p.get_name(), at: (eye.0, eye.1 - land::HAND_BELOW_EYE, eye.2), until_ms: now_ms() + 250 });
+}
+
+/// MINEVATES PATCH: the thrown claim shovel never reaches the ground. The exact spot tells it from everything else: other
+/// items appear in other hands or scattered over a block, so nobody else's item is ever touched.
+struct OnItemThrown;
+impl EventHandler<EntitySpawnEvent> for OnItemThrown {
+    fn handle(&self, server: Server, mut e: Data<EntitySpawnEvent>) -> Data<EntitySpawnEvent> {
+        let who = {
+            let mut list = thrown();
+            if list.is_empty() || e.cancelled {
+                return e;
             }
+            let now = now_ms();
+            list.retain(|t| t.until_ms > now);
+            let Some(i) = list.iter().position(|t| land::same_spot(t.at, e.position)) else { return e };
+            list.swap_remove(i).who
+        };
+        e.cancelled = true;
+        if let Some(p) = server.get_all_players().into_iter().find(|p| p.get_name() == who) {
+            shovel_gone(&p);
         }
-        shovel_gone(&p);
-    });
+        e
+    }
 }
 
 /// MINEVATES PATCH: the claim shovel goes nowhere but the player's own slots: no container, furnace or 2x2 craft grid.
 /// Thrown out of the inventory, it is gone.
 struct OnInventoryClick;
 impl EventHandler<InventoryClickEvent> for OnInventoryClick {
-    fn handle(&self, server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
+    fn handle(&self, _server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
+        if !thrown().is_empty() {
+            let name = e.player.get_name();
+            thrown().retain(|t| t.who != name);
+        }
         if e.cancelled {
             return e;
         }
@@ -694,7 +724,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             strip_exclusive_shovel(&e.player);
             shovel_gone(&e.player);
         } else if on_cursor && e.raw_slot == -999 {
-            remove_thrown_shovel(&server, &e.player);
+            expect_thrown_shovel(&e.player);
         } else if (on_slot || on_cursor || hotbar_exclusive || offhand_swap) && (e.window_type.is_some() || (0..=4).contains(&e.raw_slot)) {
             e.cancelled = true;
             debug(&format!("{}: clique com a Pa de Terreno em outro inventario bloqueado", e.player.get_name()));
@@ -780,6 +810,7 @@ pub(super) fn register(context: &Context) -> Result<(), String> {
     context.register_event_handler(OnInteract, EventPriority::Normal, true)?;
     context.register_event_handler(OnDrop, EventPriority::Normal, true)?;
     context.register_event_handler(OnInventoryClick, EventPriority::Normal, true)?;
+    context.register_event_handler(OnItemThrown, EventPriority::Normal, true)?;
     context.register_event_handler(OnBucketEmpty, EventPriority::Normal, true)?;
     context.register_event_handler(OnBucketFill, EventPriority::Normal, true)?;
     context.register_event_handler(OnSign, EventPriority::Normal, true)?;

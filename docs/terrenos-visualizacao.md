@@ -79,7 +79,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 - `/claim pa` só entrega com a **mão principal vazia** e para quem ainda não tem uma pá. Entre um pedido e outro há **5 segundos** de espera.
 - A pá não quebra blocos, não dá dano, não interage com animais nem entidades, não abre caminho na terra e não apaga fogueira.
-- Jogar fora (`Q` na mão, `Q` no inventário ou arrastar para fora da janela) apaga a pá. Quando ela é arrastada para fora, o servidor a remove no tick seguinte (0,05 s). Não dá para guardar em baú, ender chest, fornalha, funil ou bigorna, pôr na grade 2×2 nem pendurar em moldura ou suporte de armadura.
+- Jogar fora (`Q` na mão, `Q` no inventário ou arrastar para fora da janela) apaga a pá. Quando ela é arrastada para fora, o plugin barra a pá antes de ela cair no chão, e só ela: o item que outra pessoa jogar ali perto, no mesmo instante, continua no chão. Não dá para guardar em baú, ender chest, fornalha, funil ou bigorna, pôr na grade 2×2 nem pendurar em moldura ou suporte de armadura.
 - Ao morrer, a pá some. Com `keepInventory` ligado, ela fica.
 - **Só a pá do `/claim pa` marca cantos e mostra as linhas.** A pá de ouro comum não marca mais, e nenhuma opção muda isso. Por isso o `/kit terreno`, que dava uma, foi retirado. Quem clica no chão com a pá comum vê um aviso na barra ensinando o `/claim pa`, no máximo a cada **30 segundos**; a pá continua abrindo caminho normalmente.
 - **Mão secundária:** a pá não faz nada ali. Com a mão principal vazia, o clique em terra, grama ou fogueira é recusado, mesmo em área livre. Com outro item na mão principal, o caminho aberto ou a fogueira apagada volta ao normal 2 ticks (0,1 s) depois.
@@ -97,7 +97,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 - `/claim criar` sem número faz 11×11 (`claim-radius`). `/claim criar 20` e `/claim 20` fazem 20×20: o número é o tamanho, não o raio. O maior lado é **1.024**: acima disso, o plugin avisa e não cria nem cobra nada.
 - Uma palavra desconhecida depois de `/claim` mostra "Não entendi". Antes, criava um terreno.
-- `/claim max` só funciona em área livre. A prévia vale **60 segundos**, e há **2 segundos** de espera entre um uso e outro. `/claim confirmar` cria no lugar da prévia, mesmo que a pessoa tenha andado, mas não em outro mundo. O botão **[CRIAR]** só vale para a prévia da própria mensagem: o de uma mensagem antiga avisa e não cria nada.
+- `/claim max` só funciona em área livre. A prévia vale **60 segundos**, e há **2 segundos** de espera entre um uso e outro. `/claim confirmar` cria no lugar da prévia, mesmo que a pessoa tenha andado, mas não em outro mundo. O botão **[CRIAR]** só vale para a prévia da própria mensagem, no mundo dela: o de uma mensagem antiga avisa e não cria nada.
 - `/claim max` também acha tamanhos pares: com 100 blocos de saldo, oferece 10×10.
 - `/claim amigo <nome>` deixa construir; com `bau` no fim, só baús e portas; com `porta`, só portas, botões e camas. `/claim amigo cla` libera o clã inteiro, e `/claim amigo publico`, todo mundo.
 - `/claim remover <nome>` tira a permissão, e `/claim remover todos` tira de todo mundo.

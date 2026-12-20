@@ -171,7 +171,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     let Some(rect) = shown else {
                         return vec!["&eNada para confirmar. &7Use [[&b/claim max|/claim max]] &7para ver a previa.".to_owned()];
                     };
-                    if rest.first().is_some_and(|said| *said != land::preview_code(rect)) {
+                    if rest.first().is_some_and(|said| *said != land::preview_code(dim, rect)) {
                         return vec!["&eNada foi criado: este botao e de uma previa antiga.\n &7Use o botao da ultima mensagem, ou [[&b/claim max|/claim max]] &7de novo.".to_owned()];
                     }
                     if let Some(session) = st.sessions.get_mut(k) {
@@ -277,7 +277,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                         let session = st.sessions.entry(k.clone()).or_default();
                         (session.first, session.resize) = (None, None);
                         session.pending = Some(Pending { dim: dim.clone(), rect: (x1, z1, x2, z2), until: now + PENDING_SECS });
-                        land::max_fits_text(&ms, blocker.as_ref().map(|cl| cl.owner_name.as_str()), &me, left, &land::preview_code((x1, z1, x2, z2)))
+                        land::max_fits_text(&ms, blocker.as_ref().map(|cl| cl.owner_name.as_str()), &me, left, &land::preview_code(dim, (x1, z1, x2, z2)))
                     }
                     Err(land::Problem::Overlaps(who)) => {
                         let own = who.eq_ignore_ascii_case(&me);

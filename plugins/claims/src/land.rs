@@ -801,10 +801,18 @@ pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64
     )
 }
 
-/// MINEVATES PATCH: side and first corner of a `/claim max` preview, so that the button of an old message does not
+/// MINEVATES PATCH: side, first corner and world of a `/claim max` preview, so that the button of an old message does not
 /// create a newer one.
-pub fn preview_code(rect: (i32, i32, i32, i32)) -> String {
-    format!("{},{},{}", rect.2 - rect.0 + 1, rect.0, rect.1)
+pub fn preview_code(dim: &str, rect: (i32, i32, i32, i32)) -> String {
+    format!("{},{},{},{}", rect.2 - rect.0 + 1, rect.0, rect.1, short(dim))
+}
+
+/// MINEVATES PATCH: how far below the eyes of a player Pumpkin puts an item they throw (`Player::drop_item`).
+pub const HAND_BELOW_EYE: f64 = 0.3;
+
+/// MINEVATES PATCH: the same point, but for rounding. An arrow or another throwable leaves 0.2 higher than an item.
+pub fn same_spot(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && (a.2 - b.2).abs() < 1e-6
 }
 
 /// MINEVATES PATCH: the question of `/claim apagar`; the button answers for this claim only.
@@ -1562,10 +1570,12 @@ mod tests {
     #[test]
     fn max_text_is_one_fact_per_line() {
         let ms = MaxSquare { side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
-        let text = max_fits_text(&ms, Some("Eve"), "Fulano", 12_379, &preview_code((-5, 40, 15, 60)));
+        let text = max_fits_text(&ms, Some("Eve"), "Fulano", 12_379, &preview_code(OW, (-5, 40, 15, 60)));
         assert_eq!(text.lines().count(), 5);
         assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("441 blocos") && text.contains("11.938"));
-        assert!(text.contains("|/claim confirmar 21,-5,40|") && text.contains("|/claim cancelar]]"));
+        assert!(text.contains("|/claim confirmar 21,-5,40,overworld|") && text.contains("|/claim cancelar]]"));
+        assert_ne!(preview_code(OW, (-5, 40, 15, 60)), preview_code("minecraft:the_nether", (-5, 40, 15, 60)));
+        assert!(same_spot((0.5, 121.32, 0.5), (0.5, 121.320_000_000_1, 0.5)) && !same_spot((0.5, 121.32, 0.5), (0.5, 121.52, 0.5)));
         assert!(max_fits_text(&ms, Some("fulano"), "Fulano", 500, "").contains("outro terreno seu"));
         assert!(max_fits_text(&ms, None, "Fulano", 500, "").contains("seu saldo"));
         assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));

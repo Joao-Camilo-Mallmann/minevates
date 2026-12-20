@@ -5,13 +5,13 @@ source "$(dirname "$0")/lib.sh"
 servidor claims
 
 # Com 2 milhoes de blocos, o maior terreno e sempre o limite de 1.024 de lado: a previa feita em
-# (5000, 0) vai de 4488, -512, e o botao dela manda /claim confirmar 1024,4488,-512.
+# (5000, 0) vai de 4488, -512, e o botao dela manda /claim confirmar 1024,4488,-512,overworld.
 bot Alice "wait 8; cmd tp Alice 0.5 120 0.5; wait 2; cmd claim criar 11; wait 2; cmd tp Alice 40.5 120 0.5; wait 2; cmd claim criar 12; wait 2
 ; cmd tp Alice 0.5 120 0.5; wait 2; cmd claim apagar; wait 1; cmd tp Alice 40.5 120 0.5; wait 2; chat passo-1; wait 1; cmd claim apagar confirmar 1; wait 2; chat passo-2; wait 1
 ; cmd claim apagar; wait 1; cmd claim cancelar; wait 1; cmd claim apagar confirmar 2; wait 2; chat passo-3; wait 1
 ; cmd tp Alice 0.5 120 0.5; wait 2; cmd claim apagar; wait 1; cmd claim apagar confirmar 1; wait 2; chat passo-4; wait 1; cmd claimslist; wait 2; chat passo-5; wait 1
 ; cmd tp Alice 5000.5 120 0.5; wait 3; cmd claim max; wait 3; cmd tp Alice 5000.5 120 3000.5; wait 3; cmd claim max; wait 2; chat passo-6; wait 1
-; cmd claim confirmar 1024,4488,-512; wait 2; chat passo-7; wait 1; cmd claim confirmar 1024,4488,2488; wait 2; cmd claim info; wait 2; chat passo-8; wait 1
+; cmd claim confirmar 1024,4488,-512,overworld; wait 2; chat passo-7; wait 1; cmd claim confirmar 1024,4488,2488,overworld; wait 2; cmd claim info; wait 2; chat passo-8; wait 1
 ; cmd tp Alice 5000.5 120 6000.5; wait 3; cmd claim criar 1025; wait 2; chat passo-9; wait 1; cmd claim criar 20; wait 2; chat passo-10; wait 1; quit"
 c "op Alice"; c "gamemode creative Alice"; c "adjustclaimblocks Alice 2000000"
 for _ in $(seq 120); do grep -q "passo-10" "$W/Alice.log" && break; sleep 1; done
@@ -26,7 +26,7 @@ confere "apagar: e explica o motivo" diz 1 2 "Nada foi apagado"
 confere "apagar: depois de cancelar, o botao nao apaga" nao diz 2 3 "Terreno removido"
 confere "apagar: no terreno mostrado, o botao apaga" diz 3 4 "Terreno removido"
 confere "apagar: sobrou so o outro terreno" bash -c '[ "$(grep -c "12 *x *12" <<<"$1")" -ge 1 ] && ! grep -q "11 *x *11" <<<"$1"' _ "$(trecho 4 5)"
-confere "previa: cada botao leva a sua previa" eval 'botao "/claim confirmar 1024,4488,-512" && botao "/claim confirmar 1024,4488,2488"'
+confere "previa: cada botao leva a sua previa" eval 'botao "/claim confirmar 1024,4488,-512,overworld" && botao "/claim confirmar 1024,4488,2488,overworld"'
 confere "previa: o botao da antiga nao cria nada" nao diz 6 7 "Terreno criado"
 confere "previa: e avisa que ela e antiga" diz 6 7 "previa antiga"
 confere "previa: o botao da nova cria" diz 7 8 "Terreno criado"
