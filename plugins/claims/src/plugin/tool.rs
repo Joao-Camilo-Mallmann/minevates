@@ -1,4 +1,4 @@
-//! Claim shovel item, hand checks and corner-click demarcation.
+//! Claim shovel item, hand checks and corner-click demarcation. MINEVATES PATCH: new file.
 use mcsv_common as c;
 use pumpkin_plugin_api::common::Hand;
 use pumpkin_plugin_api::data_components::DataComponent;

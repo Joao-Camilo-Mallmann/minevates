@@ -1,4 +1,4 @@
-//! Command handlers and native Brigadier registration for Claims.
+//! Command handlers and native Brigadier registration for Claims. MINEVATES PATCH: split out of `plugin.rs`.
 use mcsv_common as c;
 use pumpkin_plugin_api::command::{ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs, StringType};
 use pumpkin_plugin_api::commands::CommandHandler;

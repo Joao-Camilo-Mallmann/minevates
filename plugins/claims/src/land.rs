@@ -131,7 +131,7 @@ impl Default for Config {
             breed_max_same: 40,
             breed_max_total: 80,
             breed_radius: 32.0,
-            view_radius: default_view_radius(),
+            view_radius: default_view_radius(), // MINEVATES PATCH: from here on, the options of the claim lines and shovel
             outline_step: default_outline_step(),
             exclusive_tool: default_exclusive_tool(),
             max_particles: default_max_particles(),
@@ -256,7 +256,7 @@ impl Claim {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)] // MINEVATES PATCH: Clone, for the live preview to keep the answer
 pub enum Problem {
     World,
     TooNarrow(i32),
@@ -302,9 +302,9 @@ fn order(a: i32, b: i32) -> (i32, i32) {
 impl Book {
     pub fn reindex(&mut self) {
         self.index.clear();
-        self.version = self.version.wrapping_add(1);
+        self.version = self.version.wrapping_add(1); // MINEVATES PATCH: tells the caches that the claims changed
         for (i, c) in self.claims.iter().enumerate() {
-            let dim_map = self.index.entry(c.dim.clone()).or_default();
+            let dim_map = self.index.entry(c.dim.clone()).or_default(); // MINEVATES PATCH: one map per world, so a search allocates no key
             for cx in (c.x1 >> 4)..=(c.x2 >> 4) {
                 for cz in (c.z1 >> 4)..=(c.z2 >> 4) {
                     dim_map.entry((cx, cz)).or_default().push(i);
@@ -1241,7 +1241,7 @@ mod tests {
     #[test]
     fn blocks_and_rules() {
         let cfg = Config::default().cleaned();
-        let mut l = Ledger { name: "Amy".into(), accrued: 0.0, bonus: 50, last_tool: 0 };
+        let mut l = Ledger { name: "Amy".into(), accrued: 0.0, bonus: 50, last_tool: 0 }; // MINEVATES PATCH: last_tool, the wait of `/claim pa`
         assert_eq!(free_blocks(&cfg, None, 0), 400);
         for _ in 0..90 {
             accrue(&cfg, &mut l);
@@ -1265,6 +1265,7 @@ mod tests {
         assert!(c.is_corner(25, 0) && !c.is_corner(10, 0));
     }
 
+    // MINEVATES PATCH: tests of the claim lines, the preview, the menu and the shovel, down to the end
     #[test]
     fn preview_and_max_square() {
         let cfg = Config::default().cleaned();

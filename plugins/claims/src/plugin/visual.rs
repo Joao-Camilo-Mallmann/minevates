@@ -1,4 +1,4 @@
-//! 3-block-tall outlined particle borders, optional center markers, live preview and action-bar HUD.
+//! Claim lines on the ground (blocks or particles), live preview and action-bar HUD. MINEVATES PATCH: new file.
 use std::collections::HashMap;
 
 use mcsv_common as c;

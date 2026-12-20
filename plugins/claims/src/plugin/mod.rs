@@ -1,4 +1,4 @@
-//! Pumpkin WASM glue for Claims.
+//! Pumpkin WASM glue for Claims. MINEVATES PATCH: split out of `plugin.rs`.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 

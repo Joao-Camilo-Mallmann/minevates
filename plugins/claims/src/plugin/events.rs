@@ -1,4 +1,4 @@
-//! Protection event handlers for Claims.
+//! Protection event handlers for Claims. MINEVATES PATCH: split out of `plugin.rs`.
 use mcsv_common as c;
 use pumpkin_plugin_api::common::{BlockPos, ClickType, Hand};
 use pumpkin_plugin_api::events::{
