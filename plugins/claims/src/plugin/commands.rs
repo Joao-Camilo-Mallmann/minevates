@@ -149,8 +149,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     let here = mine(st);
                     if rest.first().is_some_and(|s| s.eq_ignore_ascii_case("confirmar")) {
                         // The answer counts only for the claim of the question, and only while standing in it
-                        let asked = st.sessions.get(k).and_then(|s| s.deleting).filter(|(_, until)| *until > now).map(|(id, _)| id);
-                        let Some(id) = asked.filter(|id| rest.get(1).is_none_or(|said| *said == id.to_string())) else {
+                        let asked = st.sessions.get(k).and_then(|s| s.deleting).filter(|(_, _, until)| *until > now).map(|(id, rect, _)| (id, rect));
+                        let Some((id, rect)) = asked.filter(|(id, _)| rest.get(1).is_none_or(|said| *said == id.to_string())) else {
                             return vec!["&eNada foi apagado: esta pergunta nao vale mais.\n &7Pergunte de novo: [[&b/claim apagar|/claim apagar]]".to_owned()];
                         };
                         if here != Some(id) {
@@ -159,10 +159,13 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                         if let Some(session) = st.sessions.get_mut(k) {
                             session.deleting = None;
                         }
+                        if st.book.claims.iter().any(|cl| cl.id == id && (cl.x1, cl.z1, cl.x2, cl.z2) != rect) {
+                            return vec!["&eNada foi apagado: o terreno mudou de tamanho depois da pergunta.\n &7Pergunte de novo: [[&b/claim apagar|/claim apagar]]".to_owned()];
+                        }
                         return remove(st, Some(p), id).map_or_else(no_claim, |line| vec![line]);
                     }
                     let Some(cl) = here.and_then(|id| st.book.claims.iter().find(|cl| cl.id == id)) else { return no_claim() };
-                    st.sessions.entry(k.clone()).or_default().deleting = Some((cl.id, now + PENDING_SECS));
+                    st.sessions.entry(k.clone()).or_default().deleting = Some((cl.id, (cl.x1, cl.z1, cl.x2, cl.z2), now + PENDING_SECS));
                     return vec![land::delete_text(cl)];
                 }
                 "confirmar" => {

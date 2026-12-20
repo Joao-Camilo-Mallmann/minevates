@@ -38,7 +38,8 @@ pub(super) struct Session {
     pub(super) resize: Option<(u64, (i32, i32))>,
     pub(super) pending: Option<Pending>,
     /// MINEVATES PATCH: the claim `/claim apagar` asked about, and until when the answer counts.
-    pub(super) deleting: Option<(u64, u64)>,
+    /// With the corners it had then: a claim made bigger since is not the one the player agreed to delete.
+    pub(super) deleting: Option<(u64, (i32, i32, i32, i32), u64)>,
     /// MINEVATES PATCH: claim IDs pinned for 20 s after explicit actions (`/claim`, `/claiminfo`, stick).
     pub(super) pinned: HashMap<u64, u64>,
     /// MINEVATES PATCH: optional client-side center marker blocks (only populated when `center-markers = true`).

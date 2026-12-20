@@ -7,7 +7,7 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 ## O que mudou para quem joga
 
 1. **Pá de Terreno exclusiva (`/claim pa`):** agora existe uma pá de ouro própria só para terrenos, indestrutível e que não quebra blocos nem dá dano.
-2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, guarde a pá **e** desligue o `/claim ver`, se ele estiver ligado (com a pá na mão, a linha aparece mesmo com ele desligado). Se houver uma prévia do `/claim max` na tela, use também `/claim cancelar`.
+2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, guarde a pá **e** desligue o `/claim ver`, se ele estiver ligado (com a pá na mão, a linha aparece mesmo com ele desligado). Se houver uma prévia do `/claim max` na tela, use também `/claim cancelar`. A linha acesa pelo `/claim info`, pelo graveto ou ao criar um terreno some sozinha em 20 segundos.
 3. **O que aparece:** o terreno onde você está, inteiro (até onde os chunks estão carregados), e os vizinhos a até 4 blocos; em área livre, os terrenos a até 16 blocos.
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
 5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois do botão **[CRIAR]** no chat (ou de `/claim confirmar`), em até 60 segundos.
@@ -89,7 +89,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 - Aparecem com a pá na mão principal ou com `/claim ver`. O `/claim ver` volta a ficar desligado quando a pessoa sai do servidor.
 - Dentro de um terreno: ele inteiro, até a distância de visão (no máximo 128 blocos), e até 4 vizinhos que estejam a no máximo 4 blocos da divisa (`adjacent-margin`). Em área livre: até 4 terrenos a no máximo 16 blocos (`view-radius`). De cada vizinho, só aparece o pedaço a até 32 blocos do jogador. São no máximo **5 terrenos** desenhados: o atual nunca perde a vaga, e um terreno aceso pelo graveto, pelo `/claim info` ou pela pá toma a vaga de um vizinho.
 - O limite é de 2.048 blocos desenhados por jogador, contando a luz embaixo do vidro.
-- **Quem está vendo a linha não quebra os blocos dela, nem o dono.** Para quebrar, desligue as linhas: guarde a pá **e** use `/claim ver`, se ele estiver ligado. A prévia do `/claim max` continua aparecendo por até 60 segundos: `/claim cancelar` tira na hora. Quem não está vendo a linha segue as regras normais do terreno.
+- **Quem está vendo a linha não quebra os blocos dela, nem o dono.** Para quebrar, desligue as linhas: guarde a pá **e** use `/claim ver`, se ele estiver ligado. A prévia do `/claim max` continua aparecendo por até 60 segundos: `/claim cancelar` tira na hora. A linha acesa pelo `/claim info`, pelo graveto ou pela pá some em **20 segundos**; para tirar antes, ligue e desligue o `/claim ver`. Quem não está vendo a linha segue as regras normais do terreno.
 - A linha não aparece em água, laje, baú e terra arada, nem quando o jogador está a mais de 8 blocos abaixo do chão.
 - Graveto, `/claim info` e clique com a pá acendem a linha daquele terreno por 20 segundos.
 
@@ -101,7 +101,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 - `/claim max` também acha tamanhos pares: com 100 blocos de saldo, oferece 10×10.
 - `/claim amigo <nome>` deixa construir; com `bau` no fim, só baús e portas; com `porta`, só portas, botões e camas. `/claim amigo cla` libera o clã inteiro, e `/claim amigo publico`, todo mundo.
 - `/claim remover <nome>` tira a permissão, e `/claim remover todos` tira de todo mundo.
-- `/claim apagar` pergunta antes, com os botões **[CONFIRMAR]** e **[CANCELAR]**. A pergunta vale **60 segundos** e só para o terreno mostrado: se a pessoa estiver fora dele, nada é apagado. `/claim apagar confirmar` digitado segue a mesma regra. O que foi construído fica, mas **qualquer pessoa passa a poder mexer**. Os blocos voltam para o saldo.
+- `/claim apagar` pergunta antes, com os botões **[CONFIRMAR]** e **[CANCELAR]**. A pergunta vale **60 segundos** e só para o terreno mostrado: se a pessoa estiver fora dele, ou se ele mudou de tamanho depois da pergunta, nada é apagado. `/claim apagar confirmar` digitado segue a mesma regra. O que foi construído fica, mas **qualquer pessoa passa a poder mexer**. Os blocos voltam para o saldo.
 - O terreno precisa ter pelo menos 5 blocos de lado (`min-width`) e 100 de área (`min-area`). Isso não mudou.
 
 ### Proteção
@@ -120,6 +120,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 ### Problemas conhecidos
 
 - Fechar o inventário cheio com a pá no cursor derruba a pá no chão: o Pumpkin não avisa o plugin nesse caso. Arrastada para fora por alguém rastejando, ela pode bater no chão antes de ser reconhecida e ficar ali.
+- Se alguém trocar um bloco embaixo da linha, pode ficar um buraco nela até a pessoa entrar de novo, se teleportar ou clicar ali. Só muda o desenho: a proteção continua.
 - Se o bloco real mudar por outro meio, como pistão ou comando, o vidro da linha pode continuar no lugar por até 25 segundos, só para quem está vendo.
 - Num Pumpkin sem o patch 0066, a proteção contra explosões e pistões olha os terrenos de todos os mundos, porque o evento não diz em qual aconteceu. Com o patch, só conta o mundo do evento (issue #89).
 

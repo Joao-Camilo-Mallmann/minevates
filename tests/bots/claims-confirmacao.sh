@@ -34,4 +34,17 @@ confere "previa: no lugar certo" diz 7 8 "4488, 2488"
 confere "tamanho: 1025 nao cria nem cobra" nao diz 8 9 "Terreno criado"
 confere "tamanho: e diz qual e o maximo" diz 8 9 "1.024"
 confere "tamanho: dentro do limite continua criando" diz 9 10 "20 x 20"
+
+# O Caio marca 11 x 12 com a pa, pergunta, aumenta para 14 x 15 e so entao confirma
+bot Caio "wait 12; cmd claim pa; wait 2; place 202 119 202; wait 1; cmd tp Caio 192.5 120 191.5; wait 2; place 192 119 191; wait 2; cmd claim apagar; wait 1
+; place 192 119 191; wait 1; cmd tp Caio 189.5 120 188.5; wait 2; place 189 119 188; wait 2; chat passo-1; wait 1; cmd claim apagar confirmar; wait 2; chat passo-2; wait 1
+; cmd claim apagar; wait 1; cmd claim apagar confirmar; wait 2; chat passo-3; wait 1; quit"
+c "op Caio"; c "gamemode survival Caio"; c "tp Caio 200.5 120 200.5"
+c "fill 184 119 184 208 119 208 minecraft:stone"; c "fill 184 120 184 208 125 208 minecraft:air"
+for _ in $(seq 120); do grep -q "SENT passo-3" "$W/Caio.log" && break; sleep 0.5; done
+caio() { sed -n "/SENT passo-$1\$/,/SENT passo-$2\$/p" "$W/Caio.log" | grep -q -- "$3"; }
+confere "apagar: o Caio aumentou o terreno depois da pergunta" eval 'grep -q "14 *x *15" "$W/Caio.log"'
+confere "apagar: o terreno maior nao e apagado pela pergunta antiga" nao caio 1 2 "Terreno removido"
+confere "apagar: e explica que o tamanho mudou" caio 1 2 "mudou de tamanho"
+confere "apagar: perguntando de novo, apaga" caio 2 3 "Terreno removido"
 fim

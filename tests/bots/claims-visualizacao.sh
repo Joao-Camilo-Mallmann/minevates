@@ -71,7 +71,7 @@ confere "e cada bloco volta ao normal com ele desligado" vidro desligado
 confere "sem particulas: a borda e so de blocos" bash -c '! grep "COUNTS " "$1" | grep -q "particles="' _ "$W/Alice.log"
 confere "/claim sozinho mostra o menu" grep -q "Terrenos | saldo: " "$W/Eve.log"
 confere "/claim max mostra o maior terreno" grep -q "Maior terreno aqui" "$W/Eve.log"
-confere "/claim confirmar cria o terreno da previa" grep -q "Terreno criado" "$W/Eve.log"
+confere "/claim confirmar cria o terreno da previa" eval 'sed -n "/^SENT .claim confirmar/,\$p" "$W/Eve.log" | grep -q "Terreno criado"'
 confere "Pa de Terreno entregue por /claim pa" grep -q "Pa de Terreno" "$W/Alice.log"
 confere "Pa de Terreno some ao ser jogada fora" grep -q "Pa de Terreno sumiu" "$W/Alice.log"
 fim
