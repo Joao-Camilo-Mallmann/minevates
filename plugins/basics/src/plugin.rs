@@ -14,6 +14,8 @@ use pumpkin_plugin_api::events::{
     EventHandler, EventPriority, FromIntoEvent, InventoryClickEvent, InventoryCloseEvent, PlayerChatEvent, PlayerCommandSendEvent,
     BlockBreakEvent, PlayerDeathEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerRespawnEvent, PlayerTeleportEvent,
     EntityDamageByEntityEvent, EntityDamageEvent,
+    // MINEVATES PATCH: track player-shot arrows and tridents for /ranking kills and combat tag
+    ProjectileLaunchEvent,
 };
 use pumpkin_plugin_api::permission::{Permission, PermissionDefault, PermissionLevel};
 use pumpkin_plugin_api::permissions::{FS_READ_DATA, FS_WRITE_DATA};
@@ -224,6 +226,9 @@ pub(crate) struct State {
     combat: HashMap<String, Instant>,
     /// MINEVATES PATCH: victim key -> (attacker key, when) of the last PvP hit, for /ranking kills.
     last_pvp: HashMap<String, (String, Instant)>,
+    /// MINEVATES PATCH: who shot each arrow or trident (Pumpkin names the projectile as the
+    /// damager), so /ranking kills and combat tag count ranged PvP too.
+    tiros: HashMap<i32, (i32, Instant)>,
     /// MINEVATES PATCH: channel each player picked with /g, /p or /cc, until they leave.
     pub canais: HashMap<String, Canal>,
     /// MINEVATES PATCH: plain near messages since joining, of who did not pick a channel.
@@ -300,10 +305,15 @@ impl State {
         })
     }
 
-    pub(crate) fn save(&self, k: &str) {
-        if let Some(d) = self.players.get(k) {
-            c::save_json(&format!("players/{k}.json"), d);
+    /// False when the file could not be written (disk full, no permission): the change lives only
+    /// in memory until the next save of this player succeeds.
+    pub(crate) fn save(&self, k: &str) -> bool {
+        let Some(d) = self.players.get(k) else { return true };
+        let ok = c::save_json(&format!("players/{k}.json"), d);
+        if !ok {
+            tracing::error!("basics: could not write players/{k}.json ({}, balance {:.2})", d.name, d.balance);
         }
+        ok
     }
 
     /// Write files marked dirty (positions for /back change often; money and homes save at once).
@@ -1535,28 +1545,47 @@ fn combat_msg(left: u64) -> String {
     format!("&cVoce esta em combate! Espere {left}s para se teleportar.")
 }
 
-/// MINEVATES PATCH: a PvP hit tags both players for `combat-tag-seconds`.
+/// MINEVATES PATCH: an arrow still flying after this long is forgotten (matches Clans).
+const TIRO_SECS: u64 = 30;
+
+/// MINEVATES PATCH: a PvP hit tags both players for `combat-tag-seconds` and records `last_pvp`
+/// for `/ranking kills` (arrows and tridents resolve through `State::tiros`, like Clans).
 struct OnPvp;
 impl EventHandler<EntityDamageByEntityEvent> for OnPvp {
     fn handle(&self, server: Server, e: Data<EntityDamageByEntityEvent>) -> Data<EntityDamageByEntityEvent> {
         if e.cancelled {
             return e;
         }
+        let Some(mut guard) = try_lock() else { return e };
+        let Some(st) = guard.as_mut() else { return e };
         let players = server.get_all_players();
-        let victim = players.iter().find(|p| p.as_entity().get_id() as i32 == e.entity_id);
-        let attacker = players.iter().find(|p| p.as_entity().get_id() as i32 == e.damager_id);
-        if let (Some(v), Some(a)) = (victim, attacker) {
+        let find = |id: i32| players.iter().find(|p| p.as_entity().get_id() as i32 == id);
+        // An arrow or trident: whoever shot it
+        let damager = st.tiros.get(&e.damager_id).map_or(e.damager_id, |(dono, _)| *dono);
+        if let (Some(v), Some(a)) = (find(e.entity_id), find(damager)) {
             let (vk, ak) = (key(&v.get_id()), key(&a.get_id()));
             if vk != ak {
-                if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
-                    st.last_pvp.insert(vk.clone(), (ak.clone(), Instant::now()));
-                    if st.cfg.combat_tag_seconds > 0 {
-                        let now = Instant::now();
-                        st.combat.insert(vk, now);
-                        st.combat.insert(ak, now);
-                    }
+                let now = Instant::now();
+                st.last_pvp.insert(vk.clone(), (ak.clone(), now));
+                if st.cfg.combat_tag_seconds > 0 {
+                    st.combat.insert(vk, now);
+                    st.combat.insert(ak, now);
                 }
             }
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: remember who shot each projectile (see `State::tiros`).
+struct OnLaunch;
+impl EventHandler<ProjectileLaunchEvent> for OnLaunch {
+    fn handle(&self, _server: Server, e: Data<ProjectileLaunchEvent>) -> Data<ProjectileLaunchEvent> {
+        if !e.cancelled
+            && let (Some(dono), Some(st)) = (e.shooter_id, try_lock().as_mut().and_then(|g| g.as_mut()))
+        {
+            st.tiros.retain(|_, (_, t)| t.elapsed().as_secs() < TIRO_SECS);
+            st.tiros.insert(e.entity_id, (dono, Instant::now()));
         }
         e
     }
@@ -1661,6 +1690,7 @@ impl Plugin for Basics {
             tpa_last: HashMap::new(),
             combat: HashMap::new(),
             last_pvp: HashMap::new(),
+            tiros: HashMap::new(),
             canais: HashMap::new(),
             avisos_perto: HashMap::new(),
             chat_locked: false,
@@ -1741,6 +1771,8 @@ impl Plugin for Basics {
         context.register_event_handler(OnRespawn, EventPriority::Normal, true)?;
         context.register_event_handler(OnTeleport, EventPriority::Lowest, false)?;
         context.register_event_handler(OnPvp, EventPriority::Highest, false)?;
+        // MINEVATES PATCH: track player-launched projectiles (arrows/tridents) for /ranking kills and combat tag
+        context.register_event_handler(OnLaunch, EventPriority::Normal, false)?;
         context.register_event_handler(OnRtpFall, EventPriority::Normal, true)?;
         context.register_event_handler(OnChat, EventPriority::Normal, true)?;
         context.register_event_handler(OnClick, EventPriority::Normal, true)?;
@@ -1787,21 +1819,24 @@ impl Plugin for Basics {
         }
         let balance = st.players.get(&k).map_or(0.0, |d| d.balance);
         let refuse = |error: &str| Ok(serde_json::json!({ "ok": false, "error": error, "balance": balance }).to_string().into_bytes());
-        let new = match kind {
-            "balance" => balance,
-            _ if !amount.is_finite() || amount < 0.0 => return refuse("bad amount"),
-            "deposit" => store::credit(balance, amount),
-            "withdraw" if balance < amount => return refuse("not enough money"),
-            "withdraw" => store::credit(balance, -amount),
-            "set" => store::credit(0.0, amount),
-            _ => return Err(format!("unknown kind {kind}")),
-        };
-        if new != balance {
+        if !matches!(kind, "balance" | "deposit" | "withdraw" | "set") {
+            return Err(format!("unknown kind {kind}"));
+        }
+        let saved = |new: f64| {
             if let Some(d) = st.players.get_mut(&k) {
                 d.balance = new;
             }
-            st.save(&k);
-        }
+            st.save(&k)
+        };
+        let new = match store::ipc_money(kind, balance, amount, saved) {
+            Ok(new) => new,
+            Err(e) => {
+                if let Some(d) = st.players.get_mut(&k) {
+                    d.balance = balance;
+                }
+                return refuse(e);
+            }
+        };
         Ok(serde_json::json!({ "ok": true, "balance": new }).to_string().into_bytes())
     }
 

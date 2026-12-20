@@ -95,6 +95,10 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   tempo nenhum teleporte do basics (`/spawn`, `/home`, `/warp`, `/tpa`, `/back`,
   `/rtp`) nem o `/clan home` funciona, e um teleporte que estava esperando é
   cancelado. Morrer tira a marca. Admins com `basics:bypass.combat` passam.
+  No `basics`, o plugin também guarda quem lançou flechas e tridentes
+  (`ProjectileLaunchEvent`, até 30 s em voo) para que abates à distância contem
+  no `/ranking kills` (até 15 s entre o acerto e a morte) e marquem combate,
+  como no `clans`.
 - `oldpvp`: além de tirar a espera do golpe, deixa o machado com o dano da 1.8
   (1 a menos que a espada do mesmo material), senão ele bateria mais forte que
   a espada sem custo nenhum.
@@ -131,6 +135,13 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   O `/clan c` vira `/cc` antes de rodar. Só o `[G]` vai para o Discord; o blocklog guarda os outros como `[perto]` e `[clan TAG]`.
   `livres`, da arena, libera os canais durante a guerra. (`/s` é do `/tphere`.)
   Teste: `tests/bots/canais-chat.sh`.
+- `basics` e `clans`: se o `basics` não consegue gravar o saldo (disco cheio, sem permissão),
+  recusa o `withdraw` de outros plugins com `"error": "could not save"` e volta o saldo em
+  memória, e a falha aparece no log (issue #74). `deposit` e `set` continuam valendo em memória
+  e são gravados no próximo save que der certo, só com a falha no log: quem paga (rewards,
+  quests, crates, `/clan disband`) ignora a recusa e o dinheiro sumiria. O `clans` lê a recusa
+  do `withdraw` como "o Basics não respondeu", não como "sem dinheiro".
+  Teste: `tests/bots/saldo-sem-gravar.sh`.
 - `clans`: fora de guerra a arena é aberta para visita; durante a guerra, quem não luta
   recebe um aviso e um `/spawn` a cada 10 s (antes, a cada segundo, sempre, o que dava
   flood porque o `/spawn` espera 3 s parado).
@@ -140,6 +151,9 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   clan vencedor, vivo ou não. Os comandos `abrir`/`fechar` da arena também ligam e desligam o
   PvP da região `arena` (`rg flag arena pvp allow|deny`), que fica negado fora da luta para a
   visita. Teste: `tests/bots/guerra.sh`.
+- `clans`: na hora da chamada, se a guerra não tem o mínimo de clans inscritos, ela é
+  cancelada ali mesmo e as taxas voltam ao caixa, com aviso no chat (antes ficava parada até
+  alguém usar `/guerra` depois da sexta).
 - `clans`, regras da guerra no código: o lutador é posto no sobrevivência e perde voo e god
   (`/fly`, `/god`, `/admin` do basics) enquanto está na luta, checado a cada segundo. Só é
   chamado quem entrou no clan antes das 20h do dia da luta (`desde` de cada membro em
@@ -209,13 +223,13 @@ não tem cor de tag.
 Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 
 - `basics-0.10.1-minevates.wasm`
-  sha256 `295b08d5a0eedc3d890fc8d5a228a618fa08bb81d16b8625b776fc266e136681`
+  sha256 `db2947d156adb214d11c008f54d812533781781a7c4e79e0a3b35d8b3142b057`
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
   sha256 `2f7b4d7af08e3aaeecf16e49eb07879e03f71de1626769f9c314622632092f3c`
 - `clans-0.10.1-minevates.wasm`
-  sha256 `c012382e7be1bdb8951d8f3e4eea44bfe927597692c60e8225fd1dcd0b524f3a`
+  sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`
   sha256 `5d7d66be7e51a00c11f9458c76043e1335f0777c3794392b8af90707812a15f9`
 - `graves-0.10.1-minevates.wasm`
