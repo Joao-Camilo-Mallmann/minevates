@@ -7,10 +7,10 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 ## O que mudou para quem joga
 
 1. **Pá de Terreno exclusiva (`/claim pa`):** agora existe uma pá de ouro própria só para terrenos, indestrutível e que não quebra blocos nem dá dano.
-2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, desligue com `/claim ver`.
+2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, guarde a pá **e** desligue o `/claim ver`, se ele estiver ligado (com a pá na mão, a linha aparece mesmo com ele desligado).
 3. **O que aparece:** o terreno onde você está, inteiro (até onde os chunks estão carregados), e os vizinhos a até 4 blocos; em área livre, os terrenos a até 16 blocos.
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
-5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois de `/claim confirmar` (ou do botão no chat), em até 60 segundos.
+5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois do botão **[CRIAR]** no chat (ou de `/claim confirmar`), em até 60 segundos.
 6. **Barra de ação com dono e clã:** ao entrar em um terreno, a barra acima dos corações mostra quem é o dono, a tag do clã e se o terreno é seu, do seu clã, de amigo ou de outro jogador.
 7. **Autocomplete no Tab:** `/claim` sozinho mostra um menu curto, com botões: passe o mouse para ver o que cada um faz. As opções de amigo e de apagar só aparecem dentro do seu terreno. Digitar `/claim `, `/claims `, `/trust ` ou `/untrust ` e apertar `Tab` completa os subcomandos e opções automaticamente.
 
@@ -58,7 +58,7 @@ Com `border-blocks = false` voltam as bordas de partículas, com formatos difere
 | `/claim lista` | Seus terrenos e seu saldo |
 | `/claim amigo <nome>` | Deixa construir (`bau` ou `porta` no fim limita a baús ou portas) |
 | `/claim remover <nome>` | Tira a permissão (`todos` tira de todo mundo) |
-| `/claim apagar` | Apaga o terreno onde você está, depois de confirmar |
+| `/claim apagar` | Apaga o terreno onde você está, depois do botão **[CONFIRMAR]** |
 
 ---
 
@@ -80,38 +80,40 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 - A pá não quebra blocos, não dá dano, não interage com animais nem entidades, não abre caminho na terra e não apaga fogueira.
 - Não dá para jogar fora (`Q`, arrastar para fora da janela ou pôr na grade 2×2) nem guardar em baú, ender chest, fornalha, funil ou bigorna.
 - Ao morrer, a pá some. Com `keepInventory` ligado, ela fica.
-- A pá de ouro comum, inclusive a do `/kit terreno`, não marca mais cantos (`exclusive-tool = true`).
+- A pá de ouro comum não marca mais cantos (`exclusive-tool = true`). Por isso o `/kit terreno`, que dava uma, foi retirado.
+- Com `exclusive-tool = false`, marcam cantos tanto a pá do `/claim pa` quanto o item de `claim-tool`.
 - **Mão secundária:** a pá não faz nada ali. Com a mão principal vazia, o clique em terra, grama ou fogueira é recusado, mesmo em área livre. Com outro item na mão principal, o caminho aberto ou a fogueira apagada volta ao normal 2 ticks (0,1 s) depois.
 
 ### Linhas no chão
 
 - Aparecem com a pá na mão principal ou com `/claim ver`. O `/claim ver` volta a ficar desligado quando a pessoa sai do servidor.
-- Dentro de um terreno: ele inteiro, até a distância de visão (no máximo 128 blocos), e até 4 vizinhos que estejam a no máximo 4 blocos da divisa (`adjacent-margin`). Em área livre: até 4 terrenos a no máximo 16 blocos (`view-radius`). De cada vizinho, só aparece o pedaço a até 32 blocos do jogador.
-- O limite é de 2.048 blocos desenhados por jogador.
-- **Quem está vendo a linha não quebra os blocos dela, nem o dono.** Para quebrar, desligue as linhas: guarde a pá e, se for o caso, use `/claim ver`. Quem não está vendo a linha segue as regras normais do terreno.
+- Dentro de um terreno: ele inteiro, até a distância de visão (no máximo 128 blocos), e até 4 vizinhos que estejam a no máximo 4 blocos da divisa (`adjacent-margin`). Em área livre: até 4 terrenos a no máximo 16 blocos (`view-radius`). De cada vizinho, só aparece o pedaço a até 32 blocos do jogador. São no máximo **5 terrenos** desenhados: o atual nunca perde a vaga, e um terreno aceso pelo graveto, pelo `/claim info` ou pela pá toma a vaga de um vizinho.
+- O limite é de 2.048 blocos desenhados por jogador, contando a luz embaixo do vidro.
+- **Quem está vendo a linha não quebra os blocos dela, nem o dono.** Para quebrar, desligue as linhas: guarde a pá **e** use `/claim ver`, se ele estiver ligado. Quem não está vendo a linha segue as regras normais do terreno.
 - A linha não aparece em água, laje, baú e terra arada, nem quando o jogador está a mais de 8 blocos abaixo do chão.
 - Graveto, `/claim info` e clique com a pá acendem a linha daquele terreno por 20 segundos.
 
 ### Comandos
 
-- `/claim criar` sem número faz 11×11 (`claim-radius`). `/claim criar 20` e `/claim 20` fazem 20×20: o número é o tamanho, não o raio.
+- `/claim criar` sem número faz 11×11 (`claim-radius`). `/claim criar 20` e `/claim 20` fazem 20×20: o número é o tamanho, não o raio. O maior lado é **1.024**: acima disso, o plugin avisa e não cria nem cobra nada.
 - Uma palavra desconhecida depois de `/claim` mostra "Não entendi". Antes, criava um terreno.
-- `/claim max` só funciona em área livre. A prévia vale **60 segundos**, e há **2 segundos** de espera entre um uso e outro. `/claim confirmar` cria no lugar da prévia, mesmo que a pessoa tenha andado, mas não em outro mundo.
+- `/claim max` só funciona em área livre. A prévia vale **60 segundos**, e há **2 segundos** de espera entre um uso e outro. `/claim confirmar` cria no lugar da prévia, mesmo que a pessoa tenha andado, mas não em outro mundo. O botão **[CRIAR]** só vale para a prévia da própria mensagem: o de uma mensagem antiga avisa e não cria nada.
 - `/claim max` também acha tamanhos pares: com 100 blocos de saldo, oferece 10×10.
 - `/claim amigo <nome>` deixa construir; com `bau` no fim, só baús e portas; com `porta`, só portas, botões e camas. `/claim amigo cla` libera o clã inteiro, e `/claim amigo publico`, todo mundo.
 - `/claim remover <nome>` tira a permissão, e `/claim remover todos` tira de todo mundo.
-- `/claim apagar` pergunta antes e só apaga com `/claim apagar confirmar` (ou o botão). O que foi construído fica, mas **qualquer pessoa passa a poder mexer**. Os blocos voltam para o saldo.
+- `/claim apagar` pergunta antes, com os botões **[CONFIRMAR]** e **[CANCELAR]**. A pergunta vale **60 segundos** e só para o terreno mostrado: se a pessoa estiver fora dele, nada é apagado. `/claim apagar confirmar` digitado segue a mesma regra. O que foi construído fica, mas **qualquer pessoa passa a poder mexer**. Os blocos voltam para o saldo.
 - O terreno precisa ter pelo menos 5 blocos de lado (`min-width`) e 100 de área (`min-area`). Isso não mudou.
 
 ### Proteção
 
-- O que está na mão secundária conta igual ao da principal: balde, enxada, machado, isqueiro e outros itens que mudam o mundo são recusados no terreno dos outros.
+- O que está na mão secundária conta igual ao da principal: balde, enxada, machado, isqueiro e outros itens que mudam o mundo são recusados no terreno dos outros. Enxada, machado e pá não atrapalham abrir um baú ou uma porta que a pessoa já pode usar, porque não mudam esses blocos (menos machado em cobre e pá em fogueira).
 - Balde também é recusado em blocos encostados na divisa de um terreno onde a pessoa não pode construir, porque o líquido cai no bloco ao lado.
 - Entrar ou sair do clã muda a permissão em até 2 segundos. O desenho da linha e a barra podem levar até 30 segundos.
 - Se o plugin estiver ocupado no momento da ação, ela é recusada. Antes, era liberada.
 
 ### Para a administração
 
+- Se `claims.json` ou `players.json` não puder ser gravado, o log mostra `could not write ...` e o plugin tenta de novo a cada 30 segundos.
 - `/ignoreclaims` continua liberando tudo para a staff, e a barra passa a mostrar `[Admin]`.
 - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada.
 

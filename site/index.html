@@ -215,12 +215,12 @@ details.log li b{color:var(--ink)}
     <div>
       <p>Dentro do seu terreno só você constrói, quebra e abre baús, e seus animais ficam protegidos. Não tem PvP, e explosões, fogo, água, lava e pistões vindos de fora não entram. Monstros continuam nascendo, então ilumine a base. Terreno só pode ser criado no mundo normal (Overworld).</p>
       <h3>Jeito rápido</h3>
-      <p>Pare no meio da sua base e digite <code>/claim max</code>: o jogo mostra no chão o maior terreno que cabe ali, e você confirma. Para escolher o tamanho, use <code>/claim criar 21</code>, que protege 21×21. Só <code>/claim</code> abre o menu com todos os comandos.</p>
+      <p>Pare no meio da sua base e digite <code>/claim max</code>: o jogo mostra no chão o maior terreno que cabe ali, com o custo, e você clica em <b>[CRIAR]</b> no chat. Para escolher o tamanho, use <code>/claim criar 21</code>, que protege 21×21. O maior tamanho é 1.024×1.024. Só <code>/claim</code> abre o menu com todos os comandos.</p>
       <h3>Com a pá de terreno</h3>
-      <p>Com a mão vazia, pegue a pá com <code>/claim pa</code>. Clique com o botão direito num canto da área e depois no canto oposto. Para aumentar, clique exatamente no bloco do canto do seu terreno e depois no novo lugar. O terreno precisa ter pelo menos 5 blocos de lado e 100 de área. O graveto do <code>/kit terreno</code> (botão direito) mostra de quem é um terreno.</p>
+      <p>Com a mão vazia, pegue a pá com <code>/claim pa</code>. Clique com o botão direito num canto da área e depois no canto oposto. Para aumentar, clique exatamente no bloco do canto do seu terreno e depois no novo lugar. O terreno precisa ter pelo menos 5 blocos de lado e 100 de área. Para saber de quem é um terreno, use <code>/claim info</code> dentro dele, ou clique com o botão direito no chão com um graveto na mão.</p>
       <h3>Ver os terrenos</h3>
       <p>Com a pá na mão, ou depois de <code>/claim ver</code>, aparecem linhas no chão que só você vê. Linha inteira é sua, tracejada é do seu clan, pontilhada é de amigo e zebrada com preto é de outro jogador.</p>
-      <p>Enquanto a linha aparece para você, os blocos dela não quebram, nem no seu terreno. Para mexer neles, guarde a pá ou use <code>/claim ver</code> de novo.</p>
+      <p>Enquanto a linha aparece para você, os blocos dela não quebram, nem no seu terreno. Para mexer neles, guarde a pá <b>e</b>, se você ligou as linhas com <code>/claim ver</code>, use o comando de novo para desligar. Com a pá na mão, as linhas aparecem de qualquer jeito.</p>
       <h3>Quanto dá para proteger</h3>
       <p>Você começa com 2.500 blocos de área (um quadrado de 50×50) e ganha mais 500 por hora jogada, até 50.000. Ao apagar um terreno, os blocos voltam para você.</p>
     </div>
@@ -237,15 +237,15 @@ details.log li b{color:var(--ink)}
   <p>Agora tudo começa com <code>/claim</code>, e digitar só <code>/claim</code> abre um menu clicável. Os comandos antigos da tabela mais abaixo, como <code>/trust</code> e <code>/abandonclaim</code>, continuam funcionando.</p>
   <table class="cmds"><tbody>
     <tr><td><code>/claim</code></td><td>Abre o menu. <b>Antes, criava um terreno na hora.</b></td></tr>
-    <tr><td><code>/claim criar 20</code></td><td>Cria um terreno de 20×20 em volta de você. <b>Antes, <code>/claim 10</code> usava o raio e fazia 21×21; agora o número é o tamanho.</b></td></tr>
-    <tr><td><code>/claim max</code></td><td>Mostra no chão o maior terreno que cabe, com o custo. <code>/claim confirmar</code> cria, em até 60 segundos, e <code>/claim cancelar</code> desiste.</td></tr>
+    <tr><td><code>/claim criar 20</code></td><td>Cria um terreno de 20×20 em volta de você. Acima de 1.024 o jogo avisa e não cria nada. <b>Antes, <code>/claim 10</code> usava o raio e fazia 21×21; agora o número é o tamanho.</b></td></tr>
+    <tr><td><code>/claim max</code></td><td>Mostra no chão o maior terreno que cabe, com o custo e os botões <b>[CRIAR]</b> e <b>[CANCELAR]</b>, que valem por 60 segundos. O botão só cria o terreno da própria mensagem.</td></tr>
     <tr><td><code>/claim pa</code></td><td>Entrega a pá de terreno, para marcar os cantos. Precisa estar com a mão vazia, e dá para pedir outra depois de 5 minutos.</td></tr>
-    <tr><td><code>/claim ver</code></td><td>Liga ou desliga as linhas dos terrenos no chão.</td></tr>
+    <tr><td><code>/claim ver</code></td><td>Liga ou desliga as linhas dos terrenos no chão. Com a pá na mão, elas aparecem sempre.</td></tr>
     <tr><td><code>/claim info</code></td><td>Mostra de quem é o terreno e quem pode mexer.</td></tr>
     <tr><td><code>/claim lista</code></td><td>Lista seus terrenos e os blocos que sobram.</td></tr>
     <tr><td><code>/claim amigo &lt;nick&gt;</code></td><td>Deixa alguém construir. Com <code>bau</code> no fim, só baús e portas; com <code>porta</code>, só portas e botões. <code>/claim amigo cla</code> libera o clan.</td></tr>
     <tr><td><code>/claim remover &lt;nick&gt;</code></td><td>Tira a permissão. <code>/claim remover todos</code> tira de todos.</td></tr>
-    <tr><td><code>/claim apagar</code></td><td>Apaga o terreno onde você está, depois de perguntar. O que você construiu fica, mas qualquer um pode mexer.</td></tr>
+    <tr><td><code>/claim apagar</code></td><td>Pergunta antes, com os botões <b>[CONFIRMAR]</b> e <b>[CANCELAR]</b>, e só apaga o terreno da pergunta. Se você sair dele, o botão não apaga nada. O que você construiu fica, mas qualquer um pode mexer.</td></tr>
   </tbody></table>
   <p class="note">A pá de terreno só serve para terrenos: não quebra blocos, não dá dano e não pode ser jogada fora nem guardada em baú. Se você morrer, ela some; é só pedir outra. A pá de ouro comum não marca mais cantos.</p>
   <h3 style="margin-top:32px">Liberar o terreno para amigos</h3>
@@ -339,7 +339,6 @@ details.log li b{color:var(--ink)}
     </tbody></table><p style="margin-top:10px;color:var(--soft);font-size:14px">O pedido vale 60 segundos e o teleporte leva 3. Fique parado.</p></div>
     <div class="card"><h3>Kits</h3><table class="cmds"><tbody>
       <tr><td><code>/kit starter</code></td><td>Espada, picareta e machado de pedra e 16 pães. Uma vez a cada 24 horas.</td></tr>
-      <tr><td><code>/kit terreno</code></td><td>Pá de ouro comum e graveto, que mostra de quem é um terreno. Uma vez por hora. A pá que marca terrenos é a do <code>/claim pa</code>.</td></tr>
     </tbody></table></div>
     <div class="card"><h3>Conversa</h3><table class="cmds"><tbody>
       <tr><td><code>/m &lt;nick&gt; &lt;msg&gt;</code></td><td>Mensagem privada (também <code>/pm</code>).</td></tr>
@@ -451,8 +450,9 @@ details.log li b{color:var(--ink)}
       <li><code>/claim max</code> mostra o maior terreno que cabe onde você está e quanto custa. Ele só é criado quando você confirma.</li>
       <li>Balde, enxada, machado ou isqueiro na mão secundária não funcionam mais no terreno de outro jogador.</li>
       <li>A pá de terreno na mão secundária não faz nada: não mostra linhas, não marca cantos e não abre caminho na grama.</li>
-      <li>Os blocos da linha não quebram enquanto ela aparece para você. Use <code>/claim ver</code> para desligar.</li>
-      <li><b>Mudou:</b> quem marca os cantos é a pá do <code>/claim pa</code>. A pá de ouro comum não marca mais.</li>
+      <li>Os blocos da linha não quebram enquanto ela aparece para você. Para quebrar, guarde a pá e desligue o <code>/claim ver</code>.</li>
+      <li><code>/claim apagar</code> tem botões de confirmar e cancelar, e só apaga o terreno que a pergunta mostrou. O botão do <code>/claim max</code> também só cria a prévia da própria mensagem.</li>
+      <li><b>Mudou:</b> quem marca os cantos é a pá do <code>/claim pa</code>. A pá de ouro comum não marca mais, e por isso o <code>/kit terreno</code> saiu. Para ver de quem é um terreno, use <code>/claim info</code> ou um graveto.</li>
       <li><b>Mudou:</b> <code>/claim</code> sozinho agora abre um menu. Para criar, use <code>/claim criar</code>. O número é o tamanho, não mais o raio: <code>/claim criar 20</code> faz 20×20.</li>
     </ul>
     <h4>Correções</h4>
