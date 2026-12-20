@@ -64,8 +64,9 @@ pub(super) fn offhand_exclusive_shovel(p: &Player) -> bool {
     p.get_inventory().get_item_in_hand(Hand::Left).as_ref().is_some_and(is_exclusive_shovel)
 }
 
+/// MINEVATES PATCH: the shovel of `/claim pa` always marks; `exclusive-tool = false` lets `claim-tool` mark too.
 pub(super) fn is_holding_claim_tool(cfg: &Config, p: &Player) -> bool {
-    if cfg.exclusive_tool { holding_exclusive_shovel(p) } else { held(p) == cfg.claim_tool }
+    holding_exclusive_shovel(p) || (!cfg.exclusive_tool && held(p) == cfg.claim_tool)
 }
 
 pub(super) fn has_exclusive_shovel(p: &Player) -> bool {

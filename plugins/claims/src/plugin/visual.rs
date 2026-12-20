@@ -197,7 +197,7 @@ fn border_rect(st: &mut State, world: &World, dim: &str, rect: (i32, i32, i32, i
             continue;
         }
         out.insert((x, y, z), block);
-        if surface == Surface::LitBlock && block == edge && st.border_base != 0 {
+        if surface == Surface::LitBlock && block == edge && st.border_base != 0 && out.len() < MAX_BORDER_BLOCKS {
             out.entry((x, y - 1, z)).or_insert(st.border_base);
         }
     }
@@ -495,7 +495,10 @@ pub(super) fn on_tick(server: Server) {
             if !session.suppressed_centers.is_empty() {
                 session.suppressed_centers.retain(|_, until| *until > now);
             }
-            session.pinned.keys().copied().collect()
+            // MINEVATES PATCH: the newest first: they take the places of the neighbors
+            let mut ids: Vec<(u64, u64)> = session.pinned.iter().map(|(id, until)| (*until, *id)).collect();
+            ids.sort_unstable_by(|a, b| b.cmp(a));
+            ids.into_iter().map(|(_, id)| id).collect()
         } else {
             Vec::new()
         };
@@ -503,21 +506,10 @@ pub(super) fn on_tick(server: Server) {
         let current_idx = st.book.at_index(&dim, x, z);
         let current_id = current_idx.and_then(|i| st.book.claims.get(i)).map(|c| c.id);
 
-        // 2. Gather indices of current + directly adjacent claims (up to 5 from radar, plus pinned up to 6)
-        let mut to_draw: Vec<usize> = Vec::new();
-        if show_radar {
-            to_draw = st.book.visible_claim_indices(&dim, x, z, view_radius, adjacent_margin, 4);
-        }
-        for id in pinned_ids {
-            if to_draw.len() >= 6 {
-                break;
-            }
-            if let Some(idx) = st.book.claims.iter().position(|c| c.id == id && c.dim == dim)
-                && !to_draw.contains(&idx)
-            {
-                to_draw.push(idx);
-            }
-        }
+        // 2. MINEVATES PATCH: the claim stood in, then the pinned ones, then the neighbors: at most MAX_DRAWN claims in all
+        let radar = if show_radar { st.book.visible_claim_indices(&dim, x, z, view_radius, adjacent_margin, land::MAX_DRAWN - 1) } else { Vec::new() };
+        let pins: Vec<usize> = pinned_ids.iter().filter_map(|id| st.book.claims.iter().position(|c| c.id == *id && c.dim == dim)).collect();
+        let to_draw = land::drawing_order(current_idx.filter(|_| show_radar), &pins, &radar);
 
         // MINEVATES PATCH: with borders drawn as blocks there are no particles at all
         let mut budget: usize = if st.cfg.border_blocks { 0 } else { slice_budget };
@@ -559,7 +551,7 @@ pub(super) fn on_tick(server: Server) {
                 .map(|s| (s.first.as_ref().filter(|(d, _, _)| d == &dim).map(|(_, fx, fz)| (*fx, *fz)), s.resize))
                 .unwrap_or((None, None));
 
-            let preview = if let Some((id, fixed)) = resize_pt.filter(|(id, _)| st.book.claims.iter().any(|c| c.id == *id && c.dim == dim)) {
+            let preview = if let Some((id, fixed)) = resize_pt.filter(|(id, _)| st.book.claims.iter().any(|c| c.id == *id && c.dim == dim && (c.owner == k || ignoring))) {
                 st.book.preview_resize(&st.cfg, id, fixed, (x, z), left)
             } else if let Some(first) = first_pt {
                 Some(st.book.preview_create(&st.cfg, &k, &dim, first, (x, z), left))
@@ -796,7 +788,8 @@ pub(super) fn on_tick(server: Server) {
             st.dirty |= !players.is_empty();
         }
         if st.secs % 30 == 0 && st.dirty {
-            save(st);
+            // MINEVATES PATCH: a failure is in the log, and the state stays dirty for the next turn
+            let _ = save(st);
         }
     }
 }

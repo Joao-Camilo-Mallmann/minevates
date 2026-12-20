@@ -16,7 +16,8 @@ fn valid_target(name: &str) -> bool {
     name == land::PUBLIC || name == land::CLAN || ((1..=32).contains(&name.len()) && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.'))
 }
 
-/// MINEVATES PATCH: seconds the `/claim max` preview waits for `/claim confirmar`.
+/// MINEVATES PATCH: seconds the `/claim max` preview waits for `/claim confirmar`, and the question of `/claim apagar` for
+/// its answer.
 const PENDING_SECS: u64 = 60;
 
 /// MINEVATES PATCH: a chat line with its `[[label|/command|what it does]]` parts as buttons. A command ending in a space
@@ -60,6 +61,20 @@ fn create(st: &mut State, p: &Player, k: &str, dim: &str, a: (i32, i32), b: (i32
         }
         Err(e) => vec![problem(th, &e)],
     }
+}
+
+/// MINEVATES PATCH: remove a claim and everything the player still has on the screen about it.
+fn remove(st: &mut State, player: Option<&Player>, id: u64) -> Option<String> {
+    let cl = st.book.remove(id)?;
+    st.dirty = true;
+    if let Some(p) = player
+        && let Some(session) = st.sessions.get_mut(&key(p))
+    {
+        session.pinned.remove(&cl.id);
+        clear_center_marks(p, session);
+    }
+    let th = st.cfg.thai();
+    Some(format!("&a{} {}", tr(th, "ยกเลิกที่ดินแล้ว:", "Terreno removido:"), describe(th, &cl)))
 }
 
 /// MINEVATES PATCH: Portuguese words for the special `/trust` targets.
@@ -117,24 +132,39 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     return run(st, server, sender, "untrust", &[who]);
                 }
                 "apagar" => {
-                    let Some(cl) = mine(st).and_then(|id| st.book.claims.iter().find(|cl| cl.id == id)) else { return no_claim() };
+                    let now = c::now_secs();
+                    let here = mine(st);
                     if rest.first().is_some_and(|s| s.eq_ignore_ascii_case("confirmar")) {
-                        return run(st, server, sender, "abandonclaim", &[]);
+                        // The answer counts only for the claim of the question, and only while standing in it
+                        let asked = st.sessions.get(k).and_then(|s| s.deleting).filter(|(_, until)| *until > now).map(|(id, _)| id);
+                        let Some(id) = asked.filter(|id| rest.get(1).is_none_or(|said| *said == id.to_string())) else {
+                            return vec!["&eNada foi apagado: esta pergunta nao vale mais.\n &7Pergunte de novo: [[&b/claim apagar|/claim apagar]]".to_owned()];
+                        };
+                        if here != Some(id) {
+                            return vec!["&eNada foi apagado: voce saiu do terreno da pergunta.\n &7Volte para ele, ou use [[&b/claim apagar|/claim apagar]] &7no terreno certo.".to_owned()];
+                        }
+                        if let Some(session) = st.sessions.get_mut(k) {
+                            session.deleting = None;
+                        }
+                        return remove(st, Some(p), id).map_or_else(no_claim, |line| vec![line]);
                     }
-                    return vec![format!(
-                        "&eApagar este terreno de {} x {}?\n &7O que foi construido fica, mas qualquer um vai poder mexer.\n &7Voce recebe &f{} &7blocos de volta.\n [[&c&l[APAGAR]|/claim apagar confirmar]]",
-                        cl.x2 - cl.x1 + 1,
-                        cl.z2 - cl.z1 + 1,
-                        land::thousands(cl.area())
-                    )];
+                    let Some(cl) = here.and_then(|id| st.book.claims.iter().find(|cl| cl.id == id)) else { return no_claim() };
+                    st.sessions.entry(k.clone()).or_default().deleting = Some((cl.id, now + PENDING_SECS));
+                    return vec![land::delete_text(cl)];
                 }
                 "confirmar" => {
                     let now = c::now_secs();
-                    let pending = st.sessions.get_mut(k).and_then(|s| s.pending.take()).filter(|q| q.until > now && &q.dim == dim);
-                    let Some(q) = pending else {
+                    let shown = st.sessions.get(k).and_then(|s| s.pending.as_ref()).filter(|q| q.until > now && &q.dim == dim).map(|q| q.rect);
+                    let Some(rect) = shown else {
                         return vec!["&eNada para confirmar. &7Use [[&b/claim max|/claim max]] &7para ver a previa.".to_owned()];
                     };
-                    return create(st, p, k, dim, (q.rect.0, q.rect.1), (q.rect.2, q.rect.3));
+                    if rest.first().is_some_and(|said| *said != land::preview_code(rect)) {
+                        return vec!["&eNada foi criado: este botao e de uma previa antiga.\n &7Use o botao da ultima mensagem, ou [[&b/claim max|/claim max]] &7de novo.".to_owned()];
+                    }
+                    if let Some(session) = st.sessions.get_mut(k) {
+                        session.pending = None;
+                    }
+                    return create(st, p, k, dim, (rect.0, rect.1), (rect.2, rect.3));
                 }
                 _ => {}
             }
@@ -184,7 +214,11 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     let a = session.first.take().is_some();
                     let b = session.resize.take().is_some();
                     let max = session.pending.take().is_some();
+                    let delete = session.deleting.take().is_some();
                     clear_center_marks(p, session);
+                    if delete && !(a || b || max) {
+                        return vec!["&eCancelado: nada foi apagado.".to_owned()];
+                    }
                     a || b || max
                 } else {
                     false
@@ -230,7 +264,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                         let session = st.sessions.entry(k.clone()).or_default();
                         (session.first, session.resize) = (None, None);
                         session.pending = Some(Pending { dim: dim.clone(), rect: (x1, z1, x2, z2), until: now + PENDING_SECS });
-                        land::max_fits_text(&ms, blocker.as_ref().map(|cl| cl.owner_name.as_str()), &me, left)
+                        land::max_fits_text(&ms, blocker.as_ref().map(|cl| cl.owner_name.as_str()), &me, left, &land::preview_code((x1, z1, x2, z2)))
                     }
                     Err(land::Problem::Overlaps(who)) => {
                         let own = who.eq_ignore_ascii_case(&me);
@@ -264,6 +298,11 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             let Ok(size) = size else {
                 return vec![format!("&cNao entendi &f/claim {}\n &7Veja as opcoes: [[&b/claim|/claim]]", w.join(" ").replace(['[', ']', '|', '&'], ""))];
             };
+            // MINEVATES PATCH: it used to be cut down to the limit, and the player paid for a claim they did not ask for
+            if size > land::MAX_SIDE {
+                let max = land::thousands(i64::from(land::MAX_SIDE));
+                return vec![format!("&cNada foi criado: o maior terreno e de &f{max} x {max}\n &7Veja o maior que cabe aqui: [[&b/claim max|/claim max]]")];
+            }
             let (a, b) = land::square_around(*x, *z, size);
             create(st, p, k, dim, a, b)
         }
@@ -273,19 +312,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             }
             let Some((_, dim, x, z)) = &spot else { return ingame() };
             let id = if verb == "deleteclaim" { st.book.at_id(dim, *x, *z) } else { mine(st) };
-            match id.and_then(|id| st.book.remove(id)) {
-                Some(cl) => {
-                    st.dirty = true;
-                    if let Some(p) = &player {
-                        if let Some(session) = st.sessions.get_mut(&key(p)) {
-                            session.pinned.remove(&cl.id);
-                            clear_center_marks(p, session);
-                        }
-                    }
-                    vec![format!("&a{} {}", tr(th, "ยกเลิกที่ดินแล้ว:", "Terreno removido:"), describe(th, &cl))]
-                }
-                None => no_claim(),
-            }
+            // MINEVATES PATCH: the same removal as `/claim apagar`
+            id.and_then(|id| remove(st, player.as_ref(), id)).map_or_else(no_claim, |line| vec![line])
         }
         "abandonallclaims" => {
             let Some((k, ..)) = &spot else { return ingame() };
@@ -460,6 +488,10 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 return Vec::new();
             }
             st.cfg = load();
+            // MINEVATES PATCH: the size in the shovel bar was worked out with the old file
+            for session in st.sessions.values_mut() {
+                session.last_max_sq = None;
+            }
             vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuracao recarregada"))]
         }
         "version" => vec![format!("&fClaims {VERSION}")],
@@ -541,7 +573,7 @@ pub(super) fn register(context: &Context) {
     for verb in PLAYER_VERBS {
         let mut cmd = Command::new(&[(*verb).to_owned()], "Claims").execute(Cmd::plain(verb, "args"));
         let (literals, arg_name): (&[&str], &str) = match *verb {
-            "claim" => (&["ajuda", "max", "confirmar", "cancelar", "pa", "ver", "info", "lista", "explosoes"], "tamanho"),
+            "claim" => (&["ajuda", "max", "cancelar", "pa", "ver", "info", "lista", "explosoes"], "tamanho"),
             "abandonallclaims" => (&["confirm"], "args"),
             "trust" | "containertrust" | "accesstrust" => (&["clan", "public"], "jogador"),
             "untrust" => (&["clan", "public", "all"], "jogador"),
@@ -551,7 +583,7 @@ pub(super) fn register(context: &Context) {
             cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed(verb, lit)));
         }
         if *verb == "claim" {
-            for (lit, arg_key) in [("criar", "tamanho"), ("amigo", "jogador"), ("remover", "jogador"), ("apagar", "confirmar")] {
+            for (lit, arg_key) in [("criar", "tamanho"), ("amigo", "jogador"), ("remover", "jogador"), ("apagar", "confirmar"), ("confirmar", "previa")] {
                 let with_arg = Cmd { verb, fixed: Some(lit), arg_key };
                 cmd = cmd.then(CommandNode::literal(lit).execute(Cmd::fixed(verb, lit)).then(greedy(arg_key).execute(with_arg)));
             }

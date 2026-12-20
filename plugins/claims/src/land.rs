@@ -731,7 +731,8 @@ pub fn menu_text(left: i64, own: bool) -> String {
 
 /// MINEVATES PATCH: `/claim max` when a claim fits: size, cost, what stops it from being bigger, and the
 /// buttons that create it or give up. `neighbor` is whose claim is in the way (`None` = the balance is).
-pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64) -> String {
+/// The button carries the code of its own preview (`preview_code`).
+pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64, code: &str) -> String {
     let limit = match neighbor {
         Some(who) if who.eq_ignore_ascii_case(me) => "outro terreno seu".to_owned(),
         Some(who) => format!("terreno de &e{who}"),
@@ -739,10 +740,27 @@ pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64
         None => "seu saldo".to_owned(),
     };
     format!(
-        "&a&lMaior terreno aqui: {0} x {0}\n &7Custo: &f{1} blocos &7(sobram &f{2}&7)\n &7Limite: &f{limit}\n &7Previa: &flinha branca no chao\n [[&a&l[CRIAR]|/claim confirmar]]   [[&c[CANCELAR]|/claim cancelar]]",
+        "&a&lMaior terreno aqui: {0} x {0}\n &7Custo: &f{1} blocos &7(sobram &f{2}&7)\n &7Limite: &f{limit}\n &7Previa: &flinha branca no chao\n [[&a&l[CRIAR]|/claim confirmar {code}|Cria o terreno desta previa]]   [[&c[CANCELAR]|/claim cancelar]]",
         ms.side,
         thousands(ms.area),
         thousands(left - ms.area)
+    )
+}
+
+/// MINEVATES PATCH: side and first corner of a `/claim max` preview, so that the button of an old message does not
+/// create a newer one.
+pub fn preview_code(rect: (i32, i32, i32, i32)) -> String {
+    format!("{},{},{}", rect.2 - rect.0 + 1, rect.0, rect.1)
+}
+
+/// MINEVATES PATCH: the question of `/claim apagar`; the button answers for this claim only.
+pub fn delete_text(cl: &Claim) -> String {
+    format!(
+        "&eApagar este terreno de {} x {}?\n &7O que foi construido fica, mas qualquer um vai poder mexer.\n &7Voce recebe &f{} &7blocos de volta.\n [[&c&l[CONFIRMAR]|/claim apagar confirmar {}|Apaga este terreno]]   [[&f[CANCELAR]|/claim cancelar|Deixa o terreno como esta]]",
+        cl.x2 - cl.x1 + 1,
+        cl.z2 - cl.z1 + 1,
+        thousands(cl.area()),
+        cl.id
     )
 }
 
@@ -1057,6 +1075,28 @@ pub fn shovel_result(block: &str) -> bool {
 /// MINEVATES PATCH: main hand items that make a path or put out a campfire by themselves.
 pub fn changes_like_a_shovel(item: &str) -> bool {
     short(item).ends_with("_shovel") || is_bucket(item)
+}
+
+/// MINEVATES PATCH: a hoe, an axe or a shovel does nothing to most blocks that open or are used (a chest, a wooden
+/// door): the click only opens them. The exceptions are the axe on copper and the shovel on a campfire.
+pub fn tool_does_nothing(item: &str, block: &str) -> bool {
+    let i = short(item);
+    block_needs(block) > 0 && (i.ends_with("_hoe") || i.ends_with("_axe") && !block.contains("copper") || i.ends_with("_shovel") && !shovel_changes(block))
+}
+
+/// MINEVATES PATCH: claims drawn for one player: the one they stand in and four more.
+pub const MAX_DRAWN: usize = 5;
+
+/// MINEVATES PATCH: which claims to draw. The one stood in never loses its place, and a pinned one (just inspected or
+/// created) takes the place of a neighbor.
+pub fn drawing_order(current: Option<usize>, pinned: &[usize], radar: &[usize]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::with_capacity(MAX_DRAWN);
+    for idx in current.into_iter().chain(pinned.iter().copied()).chain(radar.iter().copied()) {
+        if out.len() < MAX_DRAWN && !out.contains(&idx) {
+            out.push(idx);
+        }
+    }
+    out
 }
 
 /// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
@@ -1467,15 +1507,44 @@ mod tests {
     #[test]
     fn max_text_is_one_fact_per_line() {
         let ms = MaxSquare { side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
-        let text = max_fits_text(&ms, Some("Eve"), "Fulano", 12_379);
+        let text = max_fits_text(&ms, Some("Eve"), "Fulano", 12_379, &preview_code((-5, 40, 15, 60)));
         assert_eq!(text.lines().count(), 5);
         assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("441 blocos") && text.contains("11.938"));
-        assert!(text.contains("|/claim confirmar]]") && text.contains("|/claim cancelar]]"));
-        assert!(max_fits_text(&ms, Some("fulano"), "Fulano", 500).contains("outro terreno seu"));
-        assert!(max_fits_text(&ms, None, "Fulano", 500).contains("seu saldo"));
+        assert!(text.contains("|/claim confirmar 21,-5,40|") && text.contains("|/claim cancelar]]"));
+        assert!(max_fits_text(&ms, Some("fulano"), "Fulano", 500, "").contains("outro terreno seu"));
+        assert!(max_fits_text(&ms, None, "Fulano", 500, "").contains("seu saldo"));
         assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));
         assert_eq!(unmark("a [[&b[SIM]|/x y]] b [[c|/d]]"), "a &b[SIM] b c");
         assert_eq!(unmark("sem botao"), "sem botao");
+    }
+
+    #[test]
+    fn delete_button_names_its_claim() {
+        let cfg = Config::default().cleaned();
+        let mut b = Book::default();
+        let id = b.create(&cfg, "amy", "Amy", OW, (0, 0), (19, 9), 5000, 1).unwrap();
+        let text = delete_text(b.claims.iter().find(|cl| cl.id == id).unwrap());
+        assert!(text.contains("20 x 10") && text.contains("&f200 "), "{text}");
+        assert!(text.contains(&format!("[CONFIRMAR]|/claim apagar confirmar {id}|")) && text.contains("[CANCELAR]|/claim cancelar|"), "{text}");
+    }
+
+    #[test]
+    fn drawing_never_passes_the_limit() {
+        // Stood in 9, four neighbors, two just inspected: one of them is a neighbor already
+        assert_eq!(drawing_order(Some(9), &[7, 2], &[9, 1, 2, 3, 4]), [9, 7, 2, 1, 3]);
+        assert_eq!(drawing_order(Some(9), &[1, 2, 3, 4, 5, 6], &[9]), [9, 1, 2, 3, 4]);
+        assert_eq!(drawing_order(None, &[], &[1, 2, 3, 4]), [1, 2, 3, 4]);
+        assert_eq!(drawing_order(None, &[8], &[]), [8]);
+    }
+
+    #[test]
+    fn tools_that_only_open() {
+        for (item, block) in [("iron_hoe", "minecraft:chest"), ("minecraft:iron_axe", "barrel"), ("stone_shovel", "oak_door"), ("iron_hoe", "campfire")] {
+            assert!(tool_does_nothing(item, block), "{item} {block}");
+        }
+        for (item, block) in [("iron_hoe", "dirt"), ("iron_axe", "oak_log"), ("iron_axe", "copper_chest"), ("iron_shovel", "campfire"), ("flint_and_steel", "chest"), ("zombie_spawn_egg", "chest")] {
+            assert!(!tool_does_nothing(item, block), "{item} {block}");
+        }
     }
 
     #[test]

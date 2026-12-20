@@ -206,11 +206,13 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     graveto continua mostrando o dono.
   - `/claim` sozinho mostra o menu (antes criava o terreno); `/claim criar <n>` usa o
     tamanho (antes `/claim <n>` era o raio); `/claim max` mostra uma prévia e espera
-    `/claim confirmar`; mais `info`, `lista`, `amigo`, `remover`, `apagar`, `ver` e
+    `/claim confirmar` (o botão leva o código da prévia, e o do `/claim apagar` leva o id
+    do terreno, para um botão antigo não agir em outro); mais `info`, `lista`, `amigo`, `remover`, `apagar`, `ver` e
     `cancelar`. Os comandos antigos (`/trust`, `/abandonclaim`...) continuam.
   - Mão secundária: o `PlayerInteractEvent` não diz qual mão clicou, então a proteção
     olha as duas (balde, enxada, isqueiro...). A Pá de Terreno ali não faz nada: se
-    abrir caminho ou apagar fogueira, o bloco volta 2 ticks depois.
+    abrir caminho ou apagar fogueira, o bloco volta 2 ticks depois, no mundo do clique.
+  - `save` mantém `dirty` e escreve no log quando um dos arquivos não grava.
   - A linha procura o chão pela colisão do bloco (passa por capim, folha e neve).
   - Permissão de clan: a resposta do `clans` vale 2 s na proteção (30 s no desenho).
     Com o estado do plugin ocupado, a ação é recusada (antes, liberada).
@@ -227,7 +229,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `2f7b4d7af08e3aaeecf16e49eb07879e03f71de1626769f9c314622632092f3c`
+  sha256 `dd958fd47601c8055e7a892ef259a0dfd8e442682c369bc36750a816e00a2e82`
 - `clans-0.10.1-minevates.wasm`
   sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`

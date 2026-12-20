@@ -208,13 +208,14 @@ needs_build!(OnBucketFill, PlayerBucketFillEvent, |e| Some(&e.player), |e| (e.bl
 needs_build!(OnSign, SignChangeEvent, |e| Some(&e.player), |e| (e.block_pos.x, e.block_pos.z));
 needs_build!(OnSpawnEgg, CreatureSpawnEvent, |e| e.player.as_ref(), |e| (e.position.0.floor() as i32, e.position.2.floor() as i32));
 
-/// MINEVATES PATCH: put the block back if the claim shovel in the off hand made a path or put out a campfire.
+/// MINEVATES PATCH: put the block back if the claim shovel in the off hand made a path or put out a campfire. The world
+/// is the one of the click: two ticks later the player can be in another one, or gone.
 fn undo_offhand_shovel(server: &Server, p: &Player, (x, y, z): (i32, i32, i32)) {
-    let k = key(p);
-    let before = p.get_world().get_block_state_id(BlockPos { x, y, z });
+    let world = p.get_world();
+    let dim = world.get_dimension();
+    let before = world.get_block_state_id(BlockPos { x, y, z });
     server.schedule_delayed_task(2, move |server| {
-        let Some(p) = server.get_all_players().into_iter().find(|p| key(p) == k) else { return };
-        let world = p.get_world();
+        let Some(world) = server.get_all_worlds().into_iter().find(|w| w.get_dimension() == dim) else { return };
         if world.get_block_state_id(BlockPos { x, y, z }) != before && land::shovel_result(&world.get_block(BlockPos { x, y, z }).name) {
             world.set_block_state(BlockPos { x, y, z }, before, BlockFlags::NOTIFY_LISTENERS);
         }
@@ -319,7 +320,8 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
             }
             return e;
         }
-        let changes = land::item_changes_world(&item) || land::item_changes_world(&off);
+        // MINEVATES PATCH: a tool that does nothing to this chest or door does not ask for more than opening it
+        let changes = [&item, &off].into_iter().any(|i| land::item_changes_world(i) && !land::tool_does_nothing(i, &e.block));
         let need = land::block_needs(&e.block).max(if changes { land::BUILD } else { 0 });
         if need > 0 && !may(p, x, z, need) {
             e.cancelled = true;

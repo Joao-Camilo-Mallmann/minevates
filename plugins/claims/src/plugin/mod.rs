@@ -41,6 +41,8 @@ pub(super) struct Session {
     /// Claim being resized and the corner that stays.
     pub(super) resize: Option<(u64, (i32, i32))>,
     pub(super) pending: Option<Pending>,
+    /// MINEVATES PATCH: the claim `/claim apagar` asked about, and until when the answer counts.
+    pub(super) deleting: Option<(u64, u64)>,
     /// MINEVATES PATCH: claim IDs pinned for 20 s after explicit actions (`/claim`, `/claiminfo`, stick).
     pub(super) pinned: HashMap<u64, u64>,
     /// MINEVATES PATCH: optional client-side center marker blocks (only populated when `center-markers = true`).
@@ -141,10 +143,18 @@ pub(super) fn load() -> Config {
     c::load_config::<Config>("config.toml").cleaned()
 }
 
-pub(super) fn save(st: &mut State) {
-    c::save_json("claims.json", &st.book);
-    c::save_json("players.json", &st.ledgers);
-    st.dirty = false;
+/// MINEVATES PATCH: a file that could not be written leaves the state dirty, so the next turn tries again (it was
+/// taken as saved).
+pub(super) fn save(st: &mut State) -> Result<(), String> {
+    let written = [("claims.json", c::save_json("claims.json", &st.book)), ("players.json", c::save_json("players.json", &st.ledgers))];
+    let failed: Vec<&str> = written.iter().filter(|(_, ok)| !ok).map(|(file, _)| *file).collect();
+    st.dirty = !failed.is_empty();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let message = format!("could not write {}", failed.join(" and "));
+    c::log_info(&message);
+    Err(message)
 }
 
 pub(super) fn tr<'a>(th: bool, thai: &'a str, english: &'a str) -> &'a str {
@@ -319,6 +329,8 @@ impl Plugin for Claims {
 
     fn on_unload(&self, context: Context) -> Result<(), String> {
         let players = context.get_server().get_all_players();
+        // MINEVATES PATCH: the server is told when the last save fails
+        let mut saved = Ok(());
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
             // MINEVATES PATCH: a reloaded plugin does not know these blocks, they would stay on the screen
             for p in &players {
@@ -326,10 +338,10 @@ impl Plugin for Claims {
                     visual::clear_center_marks(p, session);
                 }
             }
-            save(st);
+            saved = save(st);
         }
         c::remove_file("status.json");
-        Ok(())
+        saved
     }
 }
 
