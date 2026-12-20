@@ -7,6 +7,21 @@ c "adjustclaimblocks Alice 10000"
 c "adjustclaimblocks Bob 10000"
 c "adjustclaimblocks Eve 10000"
 
+# Piso solido plano e limpeza de ar em 2 blocos (< 32.768 blocos cada) ao redor de (0, 120, 0), antes do
+# roteiro dos outros. O Pedreiro fica ate o fim: chunk sem jogador por perto descarrega.
+bot Pedreiro "wait 180; quit"
+c "gamemode creative Pedreiro"; c "tp Pedreiro 10.5 120 10.5"
+piso() {
+  for _ in $(seq 30); do
+    c "fill -50 119 -30 50 119 30 minecraft:stone"
+    bloco "0 119 -20" minecraft:stone && bloco "40 119 0" minecraft:stone && return
+  done
+  return 1
+}
+confere "piso de pedra no lugar" piso
+c "fill -50 120 -30 0 125 30 minecraft:air"
+c "fill 1 120 -30 50 125 30 minecraft:air"
+
 # Cada bot cria 2 terrenos (6 no total, dentro do raio) e valida /claim ver ligado -> desligado -> /claim pa.
 MCBOT_META=1 bot Alice "wait 4; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 4; cmd claim 11; wait 8; cmd claim 11; wait 16; cmd claim ver; wait 4; counts; cmd claim ver; wait 3; counts; slot 0; cmd claim pa; wait 2; drop; wait 2; counts; wait 2; quit"
 c "op Alice"; c "tp Alice 0.5 120 -20.5"; c "gamemode creative Alice"
@@ -16,15 +31,6 @@ c "op Bob"; c "tp Bob 20.5 120 0.5"; c "gamemode creative Bob"
 
 bot Eve "wait 10; cmd claim 11; wait 8; cmd claim 11; wait 30; cmd claim; wait 1; cmd claim max; wait 2; cmd claim confirmar; wait 25; quit"
 c "op Eve"; c "tp Eve 40.5 120 0.5"; c "gamemode creative Eve"
-
-# Piso solido plano e limpeza de ar em 2 blocos (< 32.768 blocos cada) ao redor de (0, 120, 0).
-# So depois que os bots entram: chunk sem jogador por perto nao carrega.
-c "fill -50 119 -30 50 119 30 minecraft:stone"
-c "fill -50 120 -30 0 125 30 minecraft:air"
-c "fill 1 120 -30 50 125 30 minecraft:air"
-# o fill pode demorar alguns segundos para responder
-piso() { for _ in $(seq 15); do bloco "0 119 -20" minecraft:stone && return; done; return 1; }
-confere "piso de pedra no lugar" piso
 
 # Segunda leva de terrenos (2o terreno de cada bot) apos 15 s
 sleep 16
@@ -56,7 +62,7 @@ confere "comando /claim ver liga e desliga" grep -q "Linhas dos terrenos ligadas
 confere "comando /claim ver desliga" grep -q "Linhas dos terrenos desligadas" "$W/Alice.log"
 confere "linhas de vidro enviadas com /claim ver ligado" grep -qE "COUNTS .*block_update=[1-9]" "$W/Alice.log"
 confere "sem particulas: a borda e so de blocos" bash -c '! grep "COUNTS " "$1" | grep -q "particles="' _ "$W/Alice.log"
-confere "/claim sozinho mostra o menu" grep -q "Terrenos - voce tem" "$W/Eve.log"
+confere "/claim sozinho mostra o menu" grep -q "Terrenos | saldo: " "$W/Eve.log"
 confere "/claim max mostra o maior terreno" grep -q "Maior terreno aqui" "$W/Eve.log"
 confere "/claim confirmar cria o terreno da previa" grep -q "Terreno criado" "$W/Eve.log"
 confere "Pa de Terreno entregue por /claim pa" grep -q "Pa de Terreno" "$W/Alice.log"

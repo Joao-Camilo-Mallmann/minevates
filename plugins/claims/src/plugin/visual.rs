@@ -12,7 +12,7 @@ use pumpkin_plugin_api::Server;
 use crate::land::{self, Claim, Ground, Problem};
 
 use super::tool::is_holding_claim_tool;
-use super::{Session, State, clan_tag, free, key, same_clan, save, short_problem, tr, try_lock};
+use super::{CLAN_SHOWN_SECS, Session, State, clan_tag, free, key, same_clan, save, short_problem, tr, try_lock};
 
 /// MINEVATES PATCH: vanilla client particle horizon (`long_distance = false`) for active borders and previews.
 const PARTICLE_RENDER_DIST: i32 = 32;
@@ -30,7 +30,7 @@ pub(super) fn relation(st: &mut State, k: &str, lower_name: &str, cl: &Claim) ->
     if cl.owner == k {
         return Relation::Mine;
     }
-    if same_clan(st, k, &cl.owner) {
+    if same_clan(st, k, &cl.owner, CLAN_SHOWN_SECS) {
         return Relation::Clan;
     }
     if cl.direct_level_of(k, lower_name) > 0 {
@@ -48,11 +48,11 @@ fn inspect_claim_fields(
     clan_level: u8,
     public_level: u8,
 ) -> (Relation, Option<String>, bool) {
-    let owner_tag = clan_tag(st, owner);
+    let owner_tag = clan_tag(st, owner, CLAN_SHOWN_SECS);
     if owner == k {
         return (Relation::Mine, owner_tag, true);
     }
-    let same = owner_tag.is_some() && owner_tag == clan_tag(st, k);
+    let same = owner_tag.is_some() && owner_tag == clan_tag(st, k, CLAN_SHOWN_SECS);
     if same {
         return (Relation::Clan, owner_tag, direct_level > 0 || clan_level > 0 || public_level > 0);
     }

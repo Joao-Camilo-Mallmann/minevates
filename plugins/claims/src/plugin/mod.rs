@@ -193,11 +193,16 @@ pub(super) fn describe(th: bool, cl: &Claim) -> String {
     )
 }
 
-/// MINEVATES PATCH: cached clan tag lookup via Clans IPC (30 s TTL per player).
-pub(super) fn clan_tag(st: &mut State, k: &str) -> Option<String> {
+/// MINEVATES PATCH: how old a clan answer may be, in seconds. The drawing asks all the time and can be a little
+/// late; permission to build cannot, or who just joined (or left) the clan would be refused (or let in).
+pub(super) const CLAN_SHOWN_SECS: u64 = 30;
+pub(super) const CLAN_TRUST_SECS: u64 = 2;
+
+/// MINEVATES PATCH: clan tag of a player, asked to the Clans plugin unless the last answer is newer than `max_age`.
+pub(super) fn clan_tag(st: &mut State, k: &str, max_age: u64) -> Option<String> {
     let now = c::now_secs();
     if let Some((t, at)) = st.clans.get(k)
-        && now < at + 30
+        && now < at + max_age
     {
         return t.clone();
     }
@@ -206,10 +211,10 @@ pub(super) fn clan_tag(st: &mut State, k: &str) -> Option<String> {
     t
 }
 
-/// Both players are in the same clan. Asks the Clans plugin, at most every 30 s per player.
-pub(super) fn same_clan(st: &mut State, a: &str, b: &str) -> bool {
-    let ta = clan_tag(st, a);
-    ta.is_some() && ta == clan_tag(st, b)
+/// Both players are in the same clan.
+pub(super) fn same_clan(st: &mut State, a: &str, b: &str, max_age: u64) -> bool {
+    let ta = clan_tag(st, a, max_age);
+    ta.is_some() && ta == clan_tag(st, b, max_age)
 }
 
 pub(super) fn is_admin(sender: &CommandSender) -> bool {
@@ -305,7 +310,7 @@ impl Plugin for Claims {
             Some(cl) => {
                 let allowed = st.ignoring.contains(&player)
                     || cl.level_of(&player, &text("name").to_lowercase()) >= need
-                    || (!player.is_empty() && cl.trust.get(land::CLAN).copied().unwrap_or(0) >= need && same_clan(st, &player, &cl.owner));
+                    || (!player.is_empty() && cl.trust.get(land::CLAN).copied().unwrap_or(0) >= need && same_clan(st, &player, &cl.owner, CLAN_TRUST_SECS));
                 serde_json::json!({ "ok": true, "allowed": allowed, "owner": cl.owner_name })
             }
         };

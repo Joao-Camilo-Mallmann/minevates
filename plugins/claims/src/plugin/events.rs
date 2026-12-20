@@ -21,7 +21,7 @@ use super::tool::{
     offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
 use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
-use super::{NS, PREFIX, State, debug, describe, key, now_ms, same_clan, tr, try_lock};
+use super::{CLAN_TRUST_SECS, NS, PREFIX, State, debug, describe, key, now_ms, same_clan, tr, try_lock};
 
 fn deny(p: &Player, th: bool, owner: &str) {
     c::action_bar(p, &format!("&c{} {owner}", tr(th, "ที่นี่เป็นที่ดินของ", "Este Terreno pertence a")));
@@ -85,7 +85,7 @@ fn may(p: &Player, x: i32, z: i32, need: u8) -> bool {
         return true;
     }
     let (owner, owner_name, clan_level) = (cl.owner.clone(), cl.owner_name.clone(), cl.trust.get(land::CLAN).copied().unwrap_or(0));
-    if clan_level >= need && same_clan(st, &k, &owner) {
+    if clan_level >= need && same_clan(st, &k, &owner, CLAN_TRUST_SECS) {
         debug(&format!("liberado {about} (pelo cla)"));
         return true;
     }

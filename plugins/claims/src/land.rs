@@ -687,20 +687,59 @@ pub fn unmark(text: &str) -> String {
     out
 }
 
+/// MINEVATES PATCH: `/claim` alone: the balance and one line of buttons per subject, explained on hover. What
+/// manages a claim only shows up inside one (`own`). The last line is for who cannot click (Bedrock).
+pub fn menu_text(left: i64, own: bool) -> String {
+    let mut out = format!("&a&lTerrenos &7| saldo: &f{} blocos", thousands(left));
+    let mut line = |title: &str, buttons: &[(&str, &str, &str)]| {
+        out.push_str(&format!("\n &7{title}:"));
+        for (label, cmd, what) in buttons {
+            out.push_str(&format!(" [[&b[{label}]|{cmd}|{what}]]"));
+        }
+    };
+    if own {
+        line(
+            "Este terreno",
+            &[
+                ("Amigo", "/claim amigo ", "Deixa alguem construir aqui"),
+                ("Remover", "/claim remover ", "Tira a permissao de alguem"),
+                ("Apagar", "/claim apagar", "Apaga este terreno (pergunta antes)"),
+            ],
+        );
+    }
+    line(
+        "Criar",
+        &[
+            ("Maior possivel", "/claim max", "Mostra o maior que cabe aqui antes de criar"),
+            ("Tamanho", "/claim criar ", "20 faz 20 x 20 em volta de voce"),
+            ("Pa", "/claim pa", "Marca os cantos com a Pa de Terreno"),
+        ],
+    );
+    line(
+        "Ver",
+        &[
+            ("Linhas", "/claim ver", "Liga ou desliga as linhas no chao"),
+            ("Dono", "/claim info", "De quem e este terreno e quem pode mexer"),
+            ("Meus", "/claim lista", "Todos os seus terrenos"),
+        ],
+    );
+    out.push_str("\n &8Digitando: /claim max, criar, pa, ver, info, lista, amigo, remover, apagar");
+    out
+}
+
 /// MINEVATES PATCH: `/claim max` when a claim fits: size, cost, what stops it from being bigger, and the
 /// buttons that create it or give up. `neighbor` is whose claim is in the way (`None` = the balance is).
 pub fn max_fits_text(ms: &MaxSquare, neighbor: Option<&str>, me: &str, left: i64) -> String {
     let limit = match neighbor {
-        Some(who) if who.eq_ignore_ascii_case(me) => "outro terreno seu esta perto".to_owned(),
-        Some(who) => format!("o terreno de &e{who} &festa perto"),
-        None if ms.side >= MAX_SIDE => "e o maior tamanho permitido".to_owned(),
-        None => "e o que seu saldo paga".to_owned(),
+        Some(who) if who.eq_ignore_ascii_case(me) => "outro terreno seu".to_owned(),
+        Some(who) => format!("terreno de &e{who}"),
+        None if ms.side >= MAX_SIDE => "maior tamanho permitido".to_owned(),
+        None => "seu saldo".to_owned(),
     };
     format!(
-        "&a&lMaior terreno aqui: {0} x {0}\n &7Custo: &f{1} blocos &7(voce tem &f{2}&7, sobram &f{3}&7)\n &7Por que nao maior: &f{limit}\n &7A linha &fbranca &7no chao mostra onde ele fica\n [[&a&l[CRIAR TERRENO]|/claim confirmar]]   [[&c[CANCELAR]|/claim cancelar]]",
+        "&a&lMaior terreno aqui: {0} x {0}\n &7Custo: &f{1} blocos &7(sobram &f{2}&7)\n &7Limite: &f{limit}\n &7Previa: &flinha branca no chao\n [[&a&l[CRIAR]|/claim confirmar]]   [[&c[CANCELAR]|/claim cancelar]]",
         ms.side,
         thousands(ms.area),
-        thousands(left),
         thousands(left - ms.area)
     )
 }
@@ -1427,13 +1466,23 @@ mod tests {
         let ms = MaxSquare { side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
         let text = max_fits_text(&ms, Some("Eve"), "CamiloBR", 12_379);
         assert_eq!(text.lines().count(), 5);
-        assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("12.379") && text.contains("11.938"));
+        assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("441 blocos") && text.contains("11.938"));
         assert!(text.contains("|/claim confirmar]]") && text.contains("|/claim cancelar]]"));
         assert!(max_fits_text(&ms, Some("camilobr"), "CamiloBR", 500).contains("outro terreno seu"));
         assert!(max_fits_text(&ms, None, "CamiloBR", 500).contains("seu saldo"));
         assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));
         assert_eq!(unmark("a [[&b[SIM]|/x y]] b [[c|/d]]"), "a &b[SIM] b c");
         assert_eq!(unmark("sem botao"), "sem botao");
+    }
+
+    #[test]
+    fn menu_is_short_and_shows_what_applies() {
+        let (out, own) = (menu_text(1939, false), menu_text(1939, true));
+        assert_eq!((out.lines().count(), own.lines().count()), (4, 5));
+        assert!(out.contains("1.939") && !out.contains("|/claim apagar|") && own.contains("|/claim apagar|"));
+        // Every command is also written out, for who cannot click; the hover text stays out of the plain version
+        assert!(["max", "criar", "pa", "ver", "info", "lista", "amigo", "remover", "apagar"].iter().all(|w| out.lines().last().unwrap().contains(w)));
+        assert_eq!(unmark(out.lines().nth(1).unwrap()), " &7Criar: &b[Maior possivel] &b[Tamanho] &b[Pa]");
     }
 
     #[test]

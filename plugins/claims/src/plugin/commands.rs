@@ -19,7 +19,7 @@ fn valid_target(name: &str) -> bool {
 /// MINEVATES PATCH: seconds the `/claim max` preview waits for `/claim confirmar`.
 const PENDING_SECS: u64 = 60;
 
-/// MINEVATES PATCH: a chat line with its `[[label|/command]]` parts as buttons. A command ending in a space
+/// MINEVATES PATCH: a chat line with its `[[label|/command|what it does]]` parts as buttons. A command ending in a space
 /// still needs a word from the player, so it goes to the chat box instead of running.
 fn rich(text: &str) -> TextComponent {
     let mut parts = text.split("[[");
@@ -27,31 +27,13 @@ fn rich(text: &str) -> TextComponent {
     for part in parts {
         let Some((button, rest)) = part.split_once("]]") else { continue };
         let (label, cmd) = button.split_once('|').unwrap_or((button, ""));
+        let (cmd, what) = cmd.split_once('|').unwrap_or((cmd, ""));
         let label = c::color(label);
         let button = if cmd.ends_with(' ') { label.click_suggest_command(cmd) } else { label.click_run_command(cmd) };
-        out = out.add_child(button.hover_show_text(c::color(&format!("&7Clique: &f{cmd}"))));
+        out = out.add_child(button.hover_show_text(c::color(&if what.is_empty() { format!("&7Clique: &f{cmd}") } else { format!("&f{cmd}\n&7{what}") })));
         if !rest.is_empty() {
             out = out.add_child(c::color(rest));
         }
-    }
-    out
-}
-
-/// MINEVATES PATCH: `/claim` alone lists what there is to do, most useful first.
-fn menu(left: i64) -> String {
-    let mut out = format!("&a&lTerrenos &7- voce tem &f{} &7blocos &8(clique para usar)", land::thousands(left));
-    for (cmd, what) in [
-        ("/claim max", "maior terreno que cabe aqui, com previa"),
-        ("/claim pa", "pa para marcar os cantos na mao"),
-        ("/claim criar ", "cria em volta de voce: &f/claim criar 20 &7faz 20 x 20"),
-        ("/claim ver", "liga ou desliga as linhas no chao"),
-        ("/claim info", "de quem e este terreno e quem pode mexer"),
-        ("/claim lista", "todos os seus terrenos"),
-        ("/claim amigo ", "deixa alguem construir: &f/claim amigo <nome>"),
-        ("/claim remover ", "tira a permissao: &f/claim remover <nome>"),
-        ("/claim apagar", "apaga o terreno onde voce esta"),
-    ] {
-        out.push_str(&format!("\n [[&b{}|{cmd}]] &7{what}", cmd.trim_end()));
     }
     out
 }
@@ -110,7 +92,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             // MINEVATES PATCH: everything a player does with claims is a word after /claim; the old commands still work.
             let rest = w.get(1..).unwrap_or_default();
             match arg.to_lowercase().as_str() {
-                "" | "ajuda" | "help" => return vec![menu(free(st, k))],
+                "" | "ajuda" | "help" => return vec![land::menu_text(free(st, k), mine(st).is_some())],
                 "info" => return run(st, server, sender, "claiminfo", &[]),
                 "lista" => return run(st, server, sender, "claimslist", &[]),
                 "explosoes" => return run(st, server, sender, "claimexplosions", &[]),
@@ -482,7 +464,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
         }
         "version" => vec![format!("&fClaims {VERSION}")],
         _ if !th => match &spot {
-            Some((k, ..)) => vec![menu(free(st, k))],
+            Some((k, ..)) => vec![land::menu_text(free(st, k), mine(st).is_some())],
             None => ingame(),
         },
         _ => vec![
