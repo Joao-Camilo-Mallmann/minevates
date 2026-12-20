@@ -80,7 +80,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 - A pá não quebra blocos, não dá dano, não interage com animais nem entidades, não abre caminho na terra e não apaga fogueira.
 - Não dá para jogar fora (`Q`, arrastar para fora da janela ou pôr na grade 2×2) nem guardar em baú, ender chest, fornalha, funil ou bigorna.
 - Ao morrer, a pá some. Com `keepInventory` ligado, ela fica.
-- A pá de ouro comum não marca mais cantos (`exclusive-tool = true`). Por isso o `/kit terreno`, que dava uma, foi retirado.
+- A pá de ouro comum não marca mais cantos (`exclusive-tool = true`). Por isso o `/kit terreno`, que dava uma, foi retirado. Quem clica no chão com a pá comum vê um aviso na barra ensinando o `/claim pa`, no máximo a cada **30 segundos**; a pá continua abrindo caminho normalmente.
 - Com `exclusive-tool = false`, marcam cantos tanto a pá do `/claim pa` quanto o item de `claim-tool`.
 - **Mão secundária:** a pá não faz nada ali. Com a mão principal vazia, o clique em terra, grama ou fogueira é recusado, mesmo em área livre. Com outro item na mão principal, o caminho aberto ou a fogueira apagada volta ao normal 2 ticks (0,1 s) depois.
 

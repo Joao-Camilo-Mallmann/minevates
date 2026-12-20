@@ -222,6 +222,26 @@ fn undo_offhand_shovel(server: &Server, p: &Player, (x, y, z): (i32, i32, i32)) 
     });
 }
 
+/// MINEVATES PATCH: seconds between two reminders about the old shovel.
+const HINT_SECS: u64 = 30;
+
+/// MINEVATES PATCH: `claim-tool` marked corners before `exclusive-tool`, and players still click with it: say which shovel
+/// does it now. The click itself goes on as usual.
+fn hint_old_tool(p: &Player, item: &str) {
+    let Some(mut guard) = try_lock() else { return };
+    let Some(st) = guard.as_mut() else { return };
+    if !st.cfg.exclusive_tool || item != st.cfg.claim_tool {
+        return;
+    }
+    let now = c::now_secs();
+    let session = st.sessions.entry(key(p)).or_default();
+    if now < session.last_hint_at + HINT_SECS {
+        return;
+    }
+    session.last_hint_at = now;
+    c::action_bar(p, "&eEsta pa nao marca mais terreno. Pegue a certa com &f/claim pa");
+}
+
 struct OnInteract;
 impl EventHandler<PlayerInteractEvent> for OnInteract {
     fn handle(&self, server: Server, mut e: Data<PlayerInteractEvent>) -> Data<PlayerInteractEvent> {
@@ -325,6 +345,10 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
         let need = land::block_needs(&e.block).max(if changes { land::BUILD } else { 0 });
         if need > 0 && !may(p, x, z, need) {
             e.cancelled = true;
+            return e;
+        }
+        if land::block_needs(&e.block) == 0 {
+            hint_old_tool(p, &item);
         }
         e
     }

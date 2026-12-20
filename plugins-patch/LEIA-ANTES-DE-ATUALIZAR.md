@@ -202,7 +202,8 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     `max-particles`, `refresh-seconds`).
   - Pá de Terreno (`/claim pa`, `exclusive-tool = true`): indestrutível, não quebra
     blocos, não dá dano, não pode ser dropada nem guardada em baú ou fornalha, e
-    some na morte sem `keepInventory`. A pá de ouro comum deixa de demarcar. O
+    some na morte sem `keepInventory`. A pá de ouro comum deixa de demarcar, e
+    clicar no chão com ela mostra um aviso na barra (a cada 30 s). O
     graveto continua mostrando o dono.
   - `/claim` sozinho mostra o menu (antes criava o terreno); `/claim criar <n>` usa o
     tamanho (antes `/claim <n>` era o raio); `/claim max` mostra uma prévia e espera
@@ -229,7 +230,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `4e1fc9e17b867bcc93fe3690ebdebdb10f07b04fbf67d1a43c086ce4974de2d1`
+  sha256 `f468802751c3903297a74d03e9bdf29d541dca485e9ef339829a737ac08ee8e1`
 - `clans-0.10.1-minevates.wasm`
   sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`

@@ -64,6 +64,8 @@ pub(super) struct Session {
     pub(super) last_max_at: u64,
     pub(super) last_bar: (String, u64),
     pub(super) last_deny_at: u64,
+    /// MINEVATES PATCH: when the player was last told that the old shovel no longer marks corners.
+    pub(super) last_hint_at: u64,
     /// MINEVATES PATCH: what the debug log last said: claim stood in, claims drawn, glass on.
     pub(super) debug_seen: (Option<u64>, usize, bool),
     /// MINEVATES PATCH: cached `max_square_radius` per `(dim, x, z, free, book_version)` to skip scans when standing still.
