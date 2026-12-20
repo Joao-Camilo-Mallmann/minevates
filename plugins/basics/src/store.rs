@@ -438,7 +438,7 @@ impl Default for Kits {
 /// MINEVATES PATCH: the default of `help-text`, one subject per line. Pumpkin's own list is 38 pages in alphabetical order.
 pub const HELP_TEXT: &[&str] = &[
     "&a&lAjuda do servidor",
-    "&fTerrenos: &b/claim ajuda",
+    "&fProteger sua base: &b/claim ajuda",
     "&fItens iniciais: &b/kit starter &7(todos os kits: &b/kit&7)",
     "&fCasa e spawn: &b/sethome&7, &b/home&7, &b/spawn",
     "&fAmigos: &b/tpa <nick>&7, &b/msg <nick> <texto>",

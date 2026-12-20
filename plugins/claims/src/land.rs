@@ -745,23 +745,25 @@ pub fn menu_text(left: i64, own: bool) -> String {
     out
 }
 
-/// MINEVATES PATCH: `/claim ajuda`: every command a player has, what it does, and a click to use it. Short enough for the
-/// open chat (20 lines) and readable by who can only type (Bedrock).
+/// MINEVATES PATCH: `/claim ajuda`: what a claim is and three steps for who has never seen one, then every other command
+/// with a click to use it. Short enough for the open chat (20 lines) and readable by who can only type (Bedrock).
 pub fn help_text() -> String {
-    let mut out = "&a&lComandos de terreno &7(clique para usar)".to_owned();
+    let mut out = "&a&lTerreno: so voce mexe na sua area\n&eComece aqui:\n &f1. &7Va ate a sua base\n \
+        &f2. &7Use [[&b/claim max|/claim max|Clique para usar]] &7e clique em &a[CRIAR]\n \
+        &f3. &7Amigo pode mexer? [[&b/claim amigo <nome>|/claim amigo |Clique para usar]]\n\
+        &7Cada bloco protegido gasta 1 do seu saldo.\n&eMais comandos:"
+        .to_owned();
     for (shown, cmd, what) in [
-        ("max", "max", "maior terreno que cabe aqui"),
-        ("criar 20", "criar ", "cria 20 x 20 em volta de voce"),
+        ("criar 20", "criar ", "protege 20 x 20 em volta de voce"),
         ("pa", "pa", "pega a pa para marcar os cantos"),
-        ("cancelar", "cancelar", "desiste do que estava marcando"),
-        ("ver", "ver", "liga ou desliga as linhas no chao"),
-        ("info", "info", "dono e quem pode mexer aqui"),
+        ("cancelar", "cancelar", "desiste de criar"),
+        ("ver", "ver", "mostra ou esconde as linhas"),
+        ("info", "info", "de quem e, e quem pode mexer"),
         ("lista", "lista", "seus terrenos e seu saldo"),
-        ("amigo <nome>", "amigo ", "deixa construir aqui"),
-        ("amigo <nome> bau", "amigo ", "so baus (ou porta)"),
-        ("amigo cla", "amigo cla", "seu cla todo (ou publico)"),
-        ("remover <nome>", "remover ", "tira a permissao (ou todos)"),
-        ("explosoes", "explosoes", "liga ou desliga aqui"),
+        ("amigo <nome> bau", "amigo ", "so abre baus (ou porta)"),
+        ("amigo cla", "amigo cla", "libera o seu cla (ou publico)"),
+        ("remover <nome>", "remover ", "o amigo nao mexe mais"),
+        ("explosoes", "explosoes", "permite ou proibe explosoes"),
         ("apagar", "apagar", "apaga este terreno (pergunta antes)"),
         ("apagar todos", "apagar todos", "apaga todos os seus"),
     ] {
@@ -1612,7 +1614,7 @@ mod tests {
     #[test]
     fn help_explains_every_command() {
         let out = help_text();
-        let plain = ["&a", "&l", "&b", "&7"].iter().fold(unmark(&out), |t, code| t.replace(code, ""));
+        let plain = ["&a", "&l", "&b", "&7", "&e", "&f"].iter().fold(unmark(&out), |t, code| t.replace(code, ""));
         assert!(["max", "criar", "pa", "cancelar", "ver", "info", "lista", "amigo", "remover", "explosoes", "apagar"].iter().all(|w| plain.contains(&format!("/claim {w}"))));
         // The open chat shows 20 lines of about 53 letters
         assert!(plain.lines().count() <= 20 && plain.lines().all(|l| l.chars().count() <= 58), "{plain}");

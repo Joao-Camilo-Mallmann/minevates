@@ -232,11 +232,11 @@ não tem cor de tag.
 Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 
 - `basics-0.10.1-minevates.wasm`
-  sha256 `a26e6d89caf6bdf31e280148bf83ee2315c1bb8bba69f3855b75e555cd8c9604`
+  sha256 `f89530313843b946f6f3f724d57fb6eb5c572980799054f70eae2a620fc1491b`
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `b1e7420df30e4f964543d474038b7535635bbfc6fbe3e77682d46c0c172a99d4`
+  sha256 `4f96ca54df55627c0c91ece04dc672035786d3c63b6951a3581b86de7cefe84e`
 - `clans-0.10.1-minevates.wasm`
   sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`

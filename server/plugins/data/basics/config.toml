@@ -26,8 +26,8 @@ chat-format = "{clan}{prefix}{name}{suffix}&7: &f{message}"
 motd = [
   "&fBem-vindo ao &fMine&9vates&f, {name}!",
   "&7Regras: &b/rules   &7Itens iniciais: &b/kit starter",
-  "&f1. &7Proteja sua base: &b/claim max &7ou &b/claim pa",
-  "&f2. &7Como funcionam os terrenos: &b/claim ajuda",
+  "&f1. &7Va ate a sua base e proteja: &b/claim max",
+  "&f2. &7O que e terreno e como usar: &b/claim ajuda",
   "&f3. &7Deixe amigos construir: &b/claim amigo <nick>",
   "&f4. &7Marque sua casa: &b/sethome &7e volte: &b/home",
   "&f5. &7Clans: &b/clantutorial",

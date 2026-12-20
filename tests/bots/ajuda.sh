@@ -8,7 +8,7 @@ espera() { for _ in $(seq 80); do grep -q "SENT $1" "$W/Ana.log" && return 0; sl
 trecho() { awk -v de="SENT $1" -v ate="SENT $2" '$0==de{p=1} $0==ate{p=0} p' "$W/Ana.log"; }
 mostra() { trecho "$1" "$2" | grep -q -- "$3"; }
 confere "o roteiro foi ate o fim" espera passo-4
-confere "/help mostra o /claim ajuda" mostra /help passo-1 "Terrenos: /claim ajuda"
+confere "/help mostra o /claim ajuda" mostra /help passo-1 "Proteger sua base: /claim ajuda"
 confere "/help mostra o /kit" mostra /help passo-1 "Itens iniciais: /kit starter"
 confere "/help mostra como ver a lista completa" mostra /help passo-1 "/help 1"
 confere "/help nao mostra a lista do Pumpkin" nao mostra /help passo-1 "Page 1/"

@@ -12,7 +12,7 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
 5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois do botão **[CRIAR]** no chat (ou de `/claim confirmar`), em até 60 segundos.
 6. **Barra de ação com dono e clã:** ao entrar em um terreno, a barra acima dos corações mostra quem é o dono, a tag do clã e se o terreno é seu, do seu clã, de amigo ou de outro jogador.
-7. **Autocomplete no Tab:** `/claim` sozinho mostra um menu curto, com botões: passe o mouse para ver o que cada um faz. `/claim ajuda` explica todos os comandos, um por linha. As opções de amigo e de apagar só aparecem dentro do seu terreno. Digitar `/claim ` e apertar `Tab` completa os subcomandos.
+7. **Autocomplete no Tab:** `/claim` sozinho mostra um menu curto, com botões: passe o mouse para ver o que cada um faz. `/claim ajuda` começa com três passos para quem nunca usou e depois explica todos os comandos, um por linha. As opções de amigo e de apagar só aparecem dentro do seu terreno. Digitar `/claim ` e apertar `Tab` completa os subcomandos.
 
 ---
 
