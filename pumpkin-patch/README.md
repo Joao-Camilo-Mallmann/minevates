@@ -305,6 +305,35 @@ Pumpkin sem o patch recebe `None` e faz como antes. Os plugins nativos leem `eve
 API v0.1 (a dos nossos plugins) responde; a v0.2 compila com o campo novo mas não responde.
 Teste: `tests/bots/explosao-mundo.sh`.
 
+0070 a 0073 (issue #95, depois do primeiro dia com o 0058 no painel, 20/12: 3 travadas contra 21
+na véspera, mas 9 jogadores expulsos ao entrar). 0070 o `PlayerLoginEvent` fica fora do prazo de
+200 ms do 0058: ele é disparado da tarefa da conexão, não do tick, então o prazo não protegia
+nada ali; com o Basics segurando a trava dos plugins por até 26 s, o Login passava do prazo, o
+evento era cancelado (`login` está em `cancel_on_deadline`) e cancelar o login expulsa quem está
+entrando. Agora o login espera os plugins, como antes do prazo existir. 0071 o aviso de prazo
+estourado diz qual chamada do plugin segura a trava (`basics em PlayerJoinEvent`,
+`basics em comando /home`, `basics em tarefa agendada`; do comando só o nome, nunca os
+argumentos): só o nome do plugin não dizia o que ele fazia por 26 s. 0072 a vigia (0055) diz o
+que faltou à máquina: na linha da travada entram a pressão (PSI do Linux) de CPU, disco e
+memória dos últimos 10 s e o contador do limite de CPU do container; quando a thread parada não
+responde ao sinal (em 20/12 a thread dos pacotes ficou 16 e 18 s assim, sem pilha), entram o
+estado dela no kernel (`D` = esperando disco ou memória), quantas páginas ela teve de buscar no
+disco, a espera de disco acumulada, a syscall e a função do kernel onde dorme, e as outras
+threads são registradas do mesmo jeito. A linha também diz quanto da memória do servidor a
+máquina mandou para a troca (`VmSwap`). Uma thread só deixa de rodar o tratador de sinal enquanto
+o kernel a segura, então isso separa "a máquina da hospedagem engasgou" de "o servidor travou
+sozinho". 0073 o log (console e `latest.log`) é escrito por uma thread própria, `log`: antes cada
+linha era gravada, com flush, pela thread que logava, e as três travadas longas de 20/12 começam
+no segundo em que a thread dos pacotes gravou um aviso. Não é prova (o aviso é a primeira linha
+de cada engasgo, e congelar o disco do log por 15 s em laboratório não segurou quem escrevia),
+mas o tick não tem por que tocar no disco para logar; se a travada continuar, não é o log. A fila
+guarda 16384 linhas, descarta e conta o que passar disso, e é esvaziada na saída (até 3 s).
+Em laboratório (binário Linux no podman, disco congelado com `dmsetup suspend`): disco parado
+15 s sob log, dados dos plugins e mundo não trava o tick; com a memória do servidor empurrada
+para a troca, o tick trava na fase "pacotes" e um plugin segura a trava por segundos, que é a
+assinatura vista no painel. Testes de unidade em `prazo.rs`, `vigia.rs` e `logging.rs`;
+`tests/bots/vigia.sh`.
+
 0069 shulker box não entra em outra shulker box pela tela (issue #128). A tela da shulker usava a
 tela genérica de baú, cujos slots aceitam qualquer item; só o funil e o dropper consultavam o
 `is_valid_slot_for` da shulker. Agora ela tem a própria tela (`create_shulker_box`, tipo de janela
@@ -323,7 +352,7 @@ antigo nos três caminhos da tela; o funil já recusava).
   desfaz a troca). As formas do teste vêm de um servidor oficial 26.4 com os mesmos trilhos
   postos na mesma ordem. Teste: `tests/bots/trilhos-curva.sh` (o `mcbot` ganhou o passo `look`).
 
-0067 (issue #95, ainda não está no painel) o servidor usa o mimalloc no lugar do malloc do glibc.
+0067 (issue #95, no painel desde 20/12) o servidor usa o mimalloc no lugar do malloc do glibc.
 No painel (container de 8 GB) o processo sobe de uns 3 GB para uns 7 GB em 2 dias; a suspeita é o
 malloc do glibc segurando memória já liberada, espalhada pelas arenas das ~47 threads, sem
 devolver ao sistema. O mimalloc devolve as páginas livres ao sistema e não cria uma arena por

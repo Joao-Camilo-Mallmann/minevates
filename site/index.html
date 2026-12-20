@@ -456,9 +456,17 @@ details.log li b{color:var(--ink)}
       <li><b>Mudou:</b> os comandos de terreno agora ficam todos no <code>/claim</code>: <code>/claim amigo</code> libera alguém, <code>/claim remover</code> tira, <code>/claim lista</code> mostra os seus e <code>/claim apagar</code> apaga.</li>
       <li><b>Mudou:</b> <code>/claim</code> sozinho agora abre um menu. Para criar, use <code>/claim criar</code>. O número é o tamanho, não mais o raio: <code>/claim criar 20</code> faz 20×20.</li>
     </ul>
+    <h4>Correções</h4>
+    <ul>
+      <li>Quem entrava no servidor durante uma travada era expulso com "You have been kicked from the server". Agora a entrada espera a travada passar e o jogador entra (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+    </ul>
+    <h4>Desempenho</h4>
+    <ul>
+      <li>O servidor passa a registrar o que faltou à máquina (processador, disco ou memória) a cada travada, para acharmos de onde vêm as que sobraram (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+    </ul>
   </div></details>
 
-  <details class="log"><summary>20/12 <span>atualização com reinício</span></summary><div>
+  <details class="log" open><summary>20/12 <span>atualização com reinício</span></summary><div>
     <h4>Correções</h4>
     <ul>
       <li>Ao descer do happy ghast com shift, você fica em pé em cima dele: antes, descendo com o ghast subindo, o jogador atravessava o ghast e caía (<a href="https://github.com/mateusrovedaa/minevates/issues/118">#118</a>, feito pelo Rafael).</li>
