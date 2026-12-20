@@ -191,7 +191,7 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   também é bloqueado, mas precisa do Pumpkin com o patch 0054.
 - `claims` (issue #73): terrenos visíveis e comandos mais claros. O `plugin.rs` foi
   dividido em `plugin/{mod,commands,events,tool,visual}.rs`.
-  - Linhas no chão (`border-blocks = true`): blocos que só quem olha vê
+  - Linhas no chão (`border-blocks = true`, o padrão mesmo num config antigo): blocos que só quem olha vê
     (`send_block_change`), vidro com uma lanterna do mar embaixo e concreto nos
     cantos. O bloco real não muda, e não quebra enquanto a linha aparece. Um desenho
     por relação, para não depender da cor: inteira (seu), tracejada (clan),
@@ -229,7 +229,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `dd958fd47601c8055e7a892ef259a0dfd8e442682c369bc36750a816e00a2e82`
+  sha256 `4e1fc9e17b867bcc93fe3690ebdebdb10f07b04fbf67d1a43c086ce4974de2d1`
 - `clans-0.10.1-minevates.wasm`
   sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`

@@ -133,7 +133,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 - `max-particles = 100` — orçamento máximo de pacotes de partículas por jogador por ciclo completo.
 - `refresh-seconds = 1` — duração em segundos (1 a 4) de um ciclo completo fatiado a cada 0,5 s.
 - `adjacent-margin = 4` — distância máxima (em blocos) a partir das bordas do terreno atual para exibir vizinhos adjacentes.
-- `border-blocks = true` — linha de vidro no chão, sem partículas. Com `false`, as bordas voltam a ser de partículas.
+- `border-blocks = true` — linha de vidro no chão, sem partículas. É o padrão, mesmo num `config.toml` antigo, sem esta opção. **Se as linhas pesarem ou confundirem:** ponha `false` e use `/claims reload`. As bordas voltam a ser de partículas na hora, sem reiniciar.
 - `border-always = false` — com `true`, as linhas já começam ligadas para todo mundo; `/claim ver` desliga.
 - `center-markers = false` — marcador visual opcional no centro de cada terreno (desligado por padrão para preservar FPS e evitar desync/confusão no meio da base).
 

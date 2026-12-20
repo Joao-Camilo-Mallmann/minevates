@@ -72,8 +72,9 @@ pub struct Config {
     /// MINEVATES PATCH: optional client-side center marker blocks (off by default for FPS and zero desync).
     #[serde(default)]
     pub center_markers: bool,
-    /// MINEVATES PATCH: draw borders as client-side stained glass on the ground, without any particles.
-    #[serde(default)]
+    /// MINEVATES PATCH: draw borders as client-side stained glass on the ground, without any particles. On by
+    /// default, so a config written before this option shows the lines too.
+    #[serde(default = "default_border_blocks")]
     pub border_blocks: bool,
     /// MINEVATES PATCH: claim lines start switched on for everybody; `/claim ver` switches them off.
     #[serde(default)]
@@ -92,6 +93,10 @@ fn default_outline_step() -> i32 {
 }
 
 fn default_exclusive_tool() -> bool {
+    true
+}
+
+fn default_border_blocks() -> bool {
     true
 }
 
@@ -138,7 +143,7 @@ impl Default for Config {
             refresh_seconds: default_refresh_seconds(),
             adjacent_margin: default_adjacent_margin(),
             center_markers: false,
-            border_blocks: false,
+            border_blocks: default_border_blocks(),
             border_always: false,
             pacifico_faixa: 16,
         }
@@ -1406,7 +1411,8 @@ mod tests {
         assert_eq!(partial.refresh_seconds, 1);
         assert_eq!(partial.adjacent_margin, 4);
         assert!(!partial.center_markers);
-        assert!(!partial.border_blocks && !partial.border_always);
+        assert!(partial.border_blocks && !partial.border_always);
+        assert!(!toml::from_str::<Config>("border-blocks = false\n").unwrap().border_blocks);
 
         let clamped = Config { view_radius: 4, max_particles: 5, refresh_seconds: 99, adjacent_margin: 99, ..Config::default() }.cleaned();
         assert_eq!(clamped.view_radius, 8);
