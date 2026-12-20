@@ -4,16 +4,17 @@
 # Fica em x=1000, z=1000: o spawn e protegido pelo regions.
 source "$(dirname "$0")/lib.sh"
 servidor basics blocklog claims clans eventos graves login oldpvp perms regions rewards scripts skins
+SENHA="bot${RANDOM}x${RANDOM}"  # so para esta rodada
 sleep 2
 confere "os 13 plugins carregam" test "$(grep -c "Loaded [a-z]* (0" server.log)" -eq 13
-bot Alice "wait 4; cmd register senha123 senha123; wait 2; chat ola de alice; wait 1; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 6; cmd claim criar; wait 2; cmd trust clan; wait 2; cmd balance; wait 2; cmd p perto de voce; wait 2; cmd clantutorial; wait 3; cmd evento; wait 30; quit"
+bot Alice "wait 4; cmd register $SENHA $SENHA; wait 2; chat ola de alice; wait 1; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 6; cmd claim criar; wait 2; cmd trust clan; wait 2; cmd balance; wait 2; cmd p perto de voce; wait 2; cmd clantutorial; wait 3; cmd evento; wait 30; quit"
 c "op Alice"; c "tp Alice 1000.5 120 1000.5"; c "give Alice minecraft:golden_shovel 1"; sleep 1
 c "fill 990 119 990 1020 119 1020 minecraft:stone"; c "fill 990 120 990 1020 125 1020 minecraft:air"
 sleep 2
-bot Bob "wait 3; cmd register outra123 outra123; wait 6; cmd clan join MVT; wait 6; dig 1002 119 1002; wait 2; cmd tpa Alice; wait 3; chat bob fala; wait 2; cmd grave abrir; wait 25; quit"
+bot Bob "wait 3; cmd register $SENHA $SENHA; wait 6; cmd clan join MVT; wait 6; dig 1002 119 1002; wait 2; cmd tpa Alice; wait 3; chat bob fala; wait 2; cmd grave abrir; wait 25; quit"
 c "tp Bob 1003.5 120 1003.5"; c "gamemode creative Bob"
 sleep 2
-bot Eve "wait 3; cmd register eve12345 eve12345; wait 20; dig 1001 119 1001; wait 3; chat eve aqui; wait 5; quit"
+bot Eve "wait 3; cmd register $SENHA $SENHA; wait 20; dig 1001 119 1001; wait 3; chat eve aqui; wait 5; quit"
 c "tp Eve 1001.5 120 1001.5"; c "gamemode creative Eve"
 sleep 4; confere "o chao da Eve e pedra antes de ela cavar" bloco "1001 119 1001" minecraft:stone
 sleep 41

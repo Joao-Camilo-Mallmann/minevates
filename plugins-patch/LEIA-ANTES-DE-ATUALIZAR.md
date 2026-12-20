@@ -198,7 +198,10 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     olha as duas (balde, enxada, isqueiro...). A Pá de Terreno ali não faz nada: se
     abrir caminho ou apagar fogueira, o bloco volta 2 ticks depois.
   - A linha procura o chão pela colisão do bloco (passa por capim, folha e neve).
+  - Permissão de clan: a resposta do `clans` vale 2 s na proteção (30 s no desenho).
+    Com o estado do plugin ocupado, a ação é recusada (antes, liberada).
   - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada.
+  - Todas as regras e números: `docs/terrenos-visualizacao.md`, "Todas as regras".
 
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
 não tem cor de tag.
@@ -210,7 +213,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `ea3a2096c9ba2d0b9e9b3fad9831da791fd0b40412971102cea6faf96f2e25da`
+  sha256 `2f7b4d7af08e3aaeecf16e49eb07879e03f71de1626769f9c314622632092f3c`
 - `clans-0.10.1-minevates.wasm`
   sha256 `c012382e7be1bdb8951d8f3e4eea44bfe927597692c60e8225fd1dcd0b524f3a`
 - `eventos-minevates.wasm`

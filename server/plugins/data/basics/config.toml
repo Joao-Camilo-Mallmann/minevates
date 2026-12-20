@@ -26,8 +26,8 @@ chat-format = "{clan}{prefix}{name}{suffix}&7: &f{message}"
 motd = [
   "&fBem-vindo ao &fMine&9vates&f, {name}!",
   "&7Regras: &b/rules   &7Itens iniciais: &b/kit starter",
-  "&f1. &7Pegue as ferramentas de terreno: &b/kit terreno",
-  "&f2. &7Va ate sua base e proteja a area: &b/claim &7(passo a passo: &b/terrenos&7)",
+  "&f1. &7Pegue a pa de terreno: &b/claim pa &7(com a mao vazia)",
+  "&f2. &7Va ate sua base e proteja a area: &b/claim max &7(passo a passo: &b/terrenos&7)",
   "&f3. &7Libere amigos para construir: &b/trust <nick> &7(o clan todo: &b/trust clan&7)",
   "&f4. &7Marque sua casa com &b/sethome &7e volte com &b/home",
   "&f5. &7Clans: veja como funcionam em &b/clantutorial",
@@ -39,7 +39,7 @@ motd = [
 ]
 announcements = [
   "&b[Dica] &fPerdido? &b/tutorial &freve o guia e &b/rules &fmostra as regras.",
-  "&b[Dica] &fProteja sua base: pegue &b/kit terreno &fe use &b/claim&f. Passo a passo: &b/terrenos&f.",
+  "&b[Dica] &fProteja sua base: use &b/claim max&f ou pegue a pa com &b/claim pa&f. Passo a passo: &b/terrenos&f.",
   "&b[Dica] &fEntre num clan ou crie o seu: veja como em &b/clantutorial&f.",
   "&b[Dica] &fCompre e venda itens na &b/shop&f. Tambem da para vender com &b/sell&f.",
   "&b[Dica] &fPegue sua recompensa diaria com &b/daily&f. Jogar tambem rende pilas!",

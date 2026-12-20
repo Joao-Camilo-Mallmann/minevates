@@ -158,7 +158,7 @@ pub fn log_info(message: &str) {
     pumpkin_plugin_api::logging::log(pumpkin_plugin_api::logging::LogLevel::Info, message);
 }
 
-/// Like `log_info`, shown only when the server logs at debug level (`RUST_LOG=debug`).
+/// MINEVATES PATCH: like `log_info`, shown only with `RUST_LOG=debug`; `claims` uses it to say why it allowed or refused.
 pub fn log_debug(message: &str) {
     pumpkin_plugin_api::logging::log(pumpkin_plugin_api::logging::LogLevel::Debug, message);
 }

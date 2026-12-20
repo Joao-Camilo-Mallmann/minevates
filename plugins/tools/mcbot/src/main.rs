@@ -9,6 +9,7 @@
 //! script steps separated by `;`:
 //!   wait <seconds>     cmd <command without />     chat <message>
 //!   move <dx> <dy> <dz> [0] (relative walk, one packet; 0 = in the air)  quit
+//!   MINEVATES PATCH: `swap`, and the hand in `place` and `useitem`
 //!   dig <x> <y> <z> [seconds]   place <x> <y> <z> [face] [hand 1 = off]   drop   swap (F key)   slot <0-8>
 //!   (block coordinates accept `~` and `~N`, relative to the block the bot stands in)
 //!   click <slot> [button] [mode]  (in the window the server opened)   closewin
@@ -791,6 +792,7 @@ fn main() {
                     let face: i32 = v.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
                     seq += 1;
                     let mut b = Vec::new();
+                    // MINEVATES PATCH: the hand can be chosen (it was always the main one)
                     put_varint(&mut b, v.get(4).and_then(|s| s.parse().ok()).unwrap_or(0));
                     b.extend_from_slice(&pack_pos(at).to_be_bytes());
                     put_varint(&mut b, face);
@@ -811,7 +813,7 @@ fn main() {
                 let _ = conn.lock().unwrap().send(sb::play::PLAYER_ACTION.0, &action(5, (0, 0, 0), seq));
             }
             "swap" => {
-                // the F key; 26.3 numbering: 7 = swap with the off hand
+                // MINEVATES PATCH: the F key; 26.3 numbering: 7 = swap with the off hand
                 seq += 1;
                 let _ = conn.lock().unwrap().send(sb::play::PLAYER_ACTION.0, &action(7, (0, 0, 0), seq));
             }
@@ -825,6 +827,7 @@ fn main() {
                 let v: Vec<f32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
                 seq += 1;
                 let mut b = Vec::new();
+                // MINEVATES PATCH: the hand can be chosen (it was always the main one)
                 put_varint(&mut b, v.get(2).map_or(0, |hand| *hand as i32));
                 put_varint(&mut b, seq);
                 b.extend_from_slice(&v.first().copied().unwrap_or(0.0).to_be_bytes());

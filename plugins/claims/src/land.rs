@@ -82,6 +82,7 @@ pub struct Config {
     pub pacifico_faixa: i32,
 }
 
+// MINEVATES PATCH: defaults of the options marked above
 fn default_view_radius() -> i32 {
     16
 }
@@ -324,6 +325,7 @@ impl Book {
             .find(|c| c.covers(x, z))
     }
 
+    // MINEVATES PATCH: `at`, as an index
     pub fn at_index(&self, dim: &str, x: i32, z: i32) -> Option<usize> {
         if self.claims.is_empty() {
             return None;
@@ -974,7 +976,7 @@ pub enum Cell {
     Black,
 }
 
-/// What a line shows at a block of the outline of `rect`. Counted from the nearest corner, so every side looks
+/// MINEVATES PATCH: what a line shows at a block of the outline of `rect`. Counted from the nearest corner, so every side looks
 /// the same from both ends and corners are always there.
 pub fn line_cell(line: Line, rect: (i32, i32, i32, i32), x: i32, z: i32) -> Cell {
     let (x1, z1, x2, z2) = rect;
@@ -1464,12 +1466,12 @@ mod tests {
     #[test]
     fn max_text_is_one_fact_per_line() {
         let ms = MaxSquare { side: 21, area: 441, limited_by_neighbor: true, blocking_claim: Some(4) };
-        let text = max_fits_text(&ms, Some("Eve"), "CamiloBR", 12_379);
+        let text = max_fits_text(&ms, Some("Eve"), "Fulano", 12_379);
         assert_eq!(text.lines().count(), 5);
         assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("441 blocos") && text.contains("11.938"));
         assert!(text.contains("|/claim confirmar]]") && text.contains("|/claim cancelar]]"));
-        assert!(max_fits_text(&ms, Some("camilobr"), "CamiloBR", 500).contains("outro terreno seu"));
-        assert!(max_fits_text(&ms, None, "CamiloBR", 500).contains("seu saldo"));
+        assert!(max_fits_text(&ms, Some("fulano"), "Fulano", 500).contains("outro terreno seu"));
+        assert!(max_fits_text(&ms, None, "Fulano", 500).contains("seu saldo"));
         assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));
         assert_eq!(unmark("a [[&b[SIM]|/x y]] b [[c|/d]]"), "a &b[SIM] b c");
         assert_eq!(unmark("sem botao"), "sem botao");

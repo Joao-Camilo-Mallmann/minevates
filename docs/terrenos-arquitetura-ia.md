@@ -20,6 +20,8 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
 - `plugins/claims/src/plugin/events.rs` — `may` (fail-closed), `negar_pacifico`, `pacificos_tick`, `border_blocks_dig`, `OnBreak`, `OnPlace`, `OnInteract`, `OnDrop`, `OnInventoryClick`, `OnRespawn`, `OnWorldChange`, `OnHit`, `OnLaunch`, `OnUseEntity`, `OnFeed`, `OnLeave`, `register`.
 - `server/plugins/data/claims/config.toml` — espelho da configuração do servidor.
 
+As regras de jogo, com todos os números, estão em `docs/terrenos-visualizacao.md`, seção "Todas as regras". Mudou uma regra no código? Mude lá também.
+
 ---
 
 ## 2. Invariantes do Pumpkin 0.2.2 (críticos)
@@ -72,7 +74,7 @@ Este documento descreve a arquitetura, invariantes de plataforma, regras anti-ex
   - Linhas de bloco (`border_blocks = true`): nenhuma partícula. Terreno atual e prévia do `/claim max` até `(view_distance - 1) * 16` blocos (máximo 128), vizinhos até 32, com teto de `MAX_BORDER_BLOCKS = 2048`. A altura do chão fica em cache por 10 a 25 s (`border_y_cache`, vencimento espalhado para não recalcular tudo no mesmo tick). Só mudanças são enviadas. Um desenho acima de 15 ms aparece no log com `RUST_LOG=debug`.
 - **Comandos e cliques:**
   - Cooldown global de **200 ms** por jogador (`session.last_click_ms`) em `OnInteract` para pá/graveto.
-  - `/claim max`: cooldown de **5 s** por jogador (`session.last_max_at`), limitado a **3 terrenos** (incluindo o vizinho que limita `blocking_claim` se estiver fora de `view_radius`) e orçamento compartilhado de `max_particles` via `show_with_budget` + `claim_budget_share`.
+  - `/claim max`: cooldown de **2 s** por jogador (`session.last_max_at`), prévia válida por 60 s (`PENDING_SECS`), limitado a **3 terrenos** (incluindo o vizinho que limita `blocking_claim` se estiver fora de `view_radius`) e orçamento compartilhado de `max_particles` via `show_with_budget` + `claim_budget_share`.
 
 ---
 
