@@ -116,6 +116,16 @@ impl Map {
         found
     }
 
+    /// A flag denied at a block, for events with no player. MINEVATES PATCH: only in `world` when
+    /// the event says which (Pumpkin patch 0066); without it, a region at these coordinates in any
+    /// world counts, as before (one in the overworld spawn also stopped explosions in the End).
+    pub fn denied_in(&self, flag: &str, world: Option<&str>, x: i32, y: i32, z: i32) -> bool {
+        match world {
+            Some(w) => self.say(flag, w, x, y, z, None) == Say::Deny,
+            None => self.regions.iter().any(|r| self.say(flag, &r.world, x, y, z, None) == Say::Deny),
+        }
+    }
+
     /// A yes-or-no flag at a block for a player (`None` = not a player). Members of the region
     /// that decides pass the flags of their own region for `build`, `interact` and `entry`.
     pub fn say(&self, flag: &str, world: &str, x: i32, y: i32, z: i32, player: Option<&str>) -> Say {
@@ -203,6 +213,19 @@ mod tests {
         assert_eq!(m.say("explosions", "w", 2, 50, 2, None), Say::Deny);
         assert_eq!(m.say("explosions", "other", 2, 50, 2, None), Say::Unset);
         assert_eq!(m.text("greeting", "w", 0, 0, 0).as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn a_region_only_counts_in_the_event_world() {
+        let mut m = map();
+        let mut ow_spawn = Region::new("spawn-ow", "minecraft:overworld", [-36, -64, -36], [36, 320, 36]);
+        ow_spawn.flags.insert("explosions".into(), "deny".into());
+        m.regions.push(ow_spawn);
+        assert!(m.denied_in("explosions", Some("minecraft:overworld"), 0, 70, 0));
+        assert!(!m.denied_in("explosions", Some("minecraft:the_end"), 0, 70, 0));
+        assert!(!m.denied_in("explosions", Some("minecraft:overworld"), 100, 70, 100));
+        // Old Pumpkin, no world: a region at these coordinates in any world counts
+        assert!(m.denied_in("explosions", None, 0, 70, 0));
     }
 
     #[test]

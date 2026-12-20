@@ -94,19 +94,22 @@ fn refused(st: &mut State, p: &Player, flag: &str, at: (i32, i32, i32)) -> bool 
     no
 }
 
-/// A flag at a place in any world (for events without a world).
-fn denied_anywhere(st: &State, flag: &str, at: (i32, i32, i32)) -> bool {
-    let worlds: Vec<String> = st.map.regions.iter().map(|r| r.world.clone()).collect();
-    worlds.iter().any(|w| st.map.say(flag, w, at.0, at.1, at.2, None) == Say::Deny)
+/// A flag at a place, for events that only give a position.
+fn denied_anywhere(st: &State, flag: &str, dim: Option<String>, at: (i32, i32, i32)) -> bool {
+    st.map.denied_in(flag, dim.as_deref(), at.0, at.1, at.2)
 }
 
 type Data<E> = <E as FromIntoEvent>::Data;
 
 macro_rules! guard {
     ($name:ident, $event:ty, |$st:ident, $e:ident| $body:block) => {
+        guard!($name, $event, |$st, $e, _server| $body);
+    };
+    // MINEVATES PATCH: the body may use the server it was handed, to ask the event's world
+    ($name:ident, $event:ty, |$st:ident, $e:ident, $server:ident| $body:block) => {
         struct $name;
         impl EventHandler<$event> for $name {
-            fn handle(&self, _server: Server, mut $e: Data<$event>) -> Data<$event> {
+            fn handle(&self, $server: Server, mut $e: Data<$event>) -> Data<$event> {
                 if $e.cancelled {
                     return $e;
                 }
@@ -149,11 +152,11 @@ guard!(OnUse, PlayerInteractEvent, |st, e| {
 
 guard!(OnDrop, PlayerDropItemEvent, |st, e| { refused(st, &e.player, "item-drop", block_of(e.player.get_position())) });
 
-guard!(OnExplode, EntityExplodeEvent, |st, e| { denied_anywhere(st, "explosions", block_of(e.position)) });
+guard!(OnExplode, EntityExplodeEvent, |st, e, server| { denied_anywhere(st, "explosions", c::event_dimension(&server), block_of(e.position)) });
 
-guard!(OnBlockExplode, BlockExplodeEvent, |st, e| { denied_anywhere(st, "explosions", (e.block_pos.x, e.block_pos.y, e.block_pos.z)) });
+guard!(OnBlockExplode, BlockExplodeEvent, |st, e, server| { denied_anywhere(st, "explosions", c::event_dimension(&server), (e.block_pos.x, e.block_pos.y, e.block_pos.z)) });
 
-guard!(OnIgnite, BlockIgniteEvent, |st, e| { denied_anywhere(st, "fire-spread", (e.block_pos.x, e.block_pos.y, e.block_pos.z)) });
+guard!(OnIgnite, BlockIgniteEvent, |st, e, server| { denied_anywhere(st, "fire-spread", c::event_dimension(&server), (e.block_pos.x, e.block_pos.y, e.block_pos.z)) });
 
 guard!(OnBurn, BlockBurnEvent, |st, e| { st.map.say("fire-spread", &e.target_world.get_dimension(), e.block_pos.x, e.block_pos.y, e.block_pos.z, None) == Say::Deny });
 

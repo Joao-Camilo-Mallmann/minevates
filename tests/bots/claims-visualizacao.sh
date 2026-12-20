@@ -23,7 +23,7 @@ c "fill -50 120 -30 0 125 30 minecraft:air"
 c "fill 1 120 -30 50 125 30 minecraft:air"
 
 # Cada bot cria 2 terrenos (6 no total, dentro do raio) e valida /claim ver ligado -> desligado -> /claim pa.
-MCBOT_META=1 bot Alice "wait 4; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 4; cmd claim 11; wait 8; cmd claim 11; wait 16; cmd claim ver; wait 4; counts; cmd claim ver; wait 3; counts; slot 0; cmd claim pa; wait 2; drop; wait 2; counts; wait 2; quit"
+MCBOT_META=1 bot Alice "wait 4; cmd clan create MVT Minevates; wait 2; cmd clan invite Bob; wait 4; cmd claim 11; wait 8; cmd claim 11; wait 24; counts; cmd claim ver; wait 4; counts; cmd claim ver; wait 3; counts; slot 0; cmd claim pa; wait 2; drop; wait 2; counts; chat fim-da-alice; wait 20; quit"
 c "op Alice"; c "tp Alice 0.5 120 -20.5"; c "gamemode creative Alice"
 
 bot Bob "wait 10; cmd clan join MVT; wait 2; cmd claim 11; wait 8; cmd claim 11; wait 32; dig 0 119 -20; wait 30; quit"
@@ -54,13 +54,20 @@ for _ in $(seq 40); do grep -q "^DUG 0 119 -20" "$W/Bob.log" && break; sleep 1; 
 sleep 1
 confere "Bob do cla nao quebra no terreno da Alice sem /trust clan (ao alcance)" bloco "0 119 -20" minecraft:stone
 confere "Bob foi avisado de quem e o terreno" grep -q "^BAR .*pertence a Alice" "$W/Bob.log"
-sleep 5
+for _ in $(seq 80); do grep -q "SENT fim-da-alice" "$W/Alice.log" && break; sleep 0.5; done
 
+confere "o roteiro da Alice foi ate o fim" grep -q "SENT fim-da-alice" "$W/Alice.log"
 confere "action bar mostra cla MVT e dono Bob" grep -qE "\[Cla .*MVT.*\]" "$W/Alice.log"
 confere "action bar mostra Outro e dona Eve" grep -qE "\[Outro\].*Eve" "$W/Alice.log"
 confere "comando /claim ver liga e desliga" grep -q "Linhas dos terrenos ligadas" "$W/Alice.log"
 confere "comando /claim ver desliga" grep -q "Linhas dos terrenos desligadas" "$W/Alice.log"
-confere "linhas de vidro enviadas com /claim ver ligado" grep -qE "COUNTS .*block_update=[1-9]" "$W/Alice.log"
+# O primeiro COUNTS sai depois que a linha de criar o terreno (20 s) apagou: dali ate o segundo so ha o /claim ver
+# ligado, e ate o terceiro, ele desligado. Conta os blocos do piso (y 119, pedra = estado 1) que viraram outra
+# coisa na tela da Alice e quantos terminaram como pedra de novo.
+vidro() { awk -v quer="$1" '/^COUNTS/{f++} /^BLOCK /&&$3==119&&(f==1||f==2){p=$2" "$4; if(f==1&&$5!=1)on[p]=1; fim[p]=$5}
+  END{for(p in on){n++; if(fim[p]==1)v++} exit !(quer=="ligado" ? n>0 : n>0&&v==n)}' "$W/Alice.log"; }
+confere "linhas de vidro enviadas com /claim ver ligado" vidro ligado
+confere "e cada bloco volta ao normal com ele desligado" vidro desligado
 confere "sem particulas: a borda e so de blocos" bash -c '! grep "COUNTS " "$1" | grep -q "particles="' _ "$W/Alice.log"
 confere "/claim sozinho mostra o menu" grep -q "Terrenos | saldo: " "$W/Eve.log"
 confere "/claim max mostra o maior terreno" grep -q "Maior terreno aqui" "$W/Eve.log"

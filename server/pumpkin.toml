@@ -241,6 +241,10 @@ blocked_permissions = []
 inherit_env = false
 loopback_only = false
 verify_signatures = true
+# Minevates (patch 0058): o tick espera no maximo isto pelos plugins em cada evento (ms; 0 = sem limite)
+event_deadline_ms = 200
+# Minevates (patch 0058): se um destes nao responder no prazo, o evento e cancelado em vez de seguir
+cancel_on_deadline = ["claims", "regions", "login", "clans"]
 
 [plugins.overrides.graves]
 enabled = true

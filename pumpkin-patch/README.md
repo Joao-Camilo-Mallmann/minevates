@@ -55,7 +55,7 @@ de 1 min parada no chão e quando o dono guarda a vara, morre, sai ou se afasta 
 Teste: `tests/bots/pesca.sh` (o `mcbot` ganhou o passo `fish`, que puxa quando a boia avisa que o
 peixe mordeu).
 
-0055 (issue #95, ainda não está no painel) `/perfil vigia <s>`: quando o tick de um mundo, os
+0055 (issue #95, no painel desde 17/12) `/perfil vigia <s>`: quando o tick de um mundo, os
 pacotes de um jogador ou o tick de uma entidade ficam parados por `<s>` segundos, a thread recebe
 um sinal e a pilha dela vai para o log como `pumpkin+0x...` (um registro por travamento, no
 máximo 10 por hora; desligado por padrão e guardado em `logs/perfil/config.txt`). Serve para
@@ -65,6 +65,13 @@ isso o zig tira os nomes) e os endereços se traduzem com o próprio binário do
 `tools/vigia_simbolos.py`. Na farm real à noite o tick ficou igual com a vigia
 ligada e desligada (6,1 a 7,2 ms nos dois). Testes: `tests/bots/vigia.sh` e
 `tests/bots/troca-aldeao.sh` (o `mcbot` ganhou o passo `trade`).
+
+Ainda não está no painel: a vigia passa a registrar também todas as outras threads do servidor
+logo depois da que travou (só no Linux, uma linha por pilha, com as threads de pilha igual
+agrupadas). O primeiro travamento pego em 17/12 mostrou o tick esperando a resposta de um plugin
+a um evento (água escorrendo, jogador andando ou clicando) em plugins diferentes ao mesmo tempo;
+a pilha das outras threads mostra quem segurava os plugins. Teste: `VIGIA_LINUX=1
+tests/bots/vigia.sh` com o binário Linux (no Mac, pelo podman).
 
 0056 (issue #118, ainda não está no painel) quem desce do happy ghast com shift fica em pé em
 cima dele. Pilotando, o cliente manda no mesmo tick o shift e a posição nova do ghast, e o
@@ -78,6 +85,40 @@ não tira o jogador de um veículo que ele montou logo depois.
 Vale para todo veículo (cavalo, barco, porco...), que agora também fica onde o cliente o deixou.
 Teste: `tests/bots/ghast-descer.sh` (o `mcbot` ganhou o passo `vehicle`, que manda a posição do
 veículo como um cliente pilotando).
+
+0057 a 0059 (issue #95, ainda não estão no painel) o tick não fica mais parado esperando plugin.
+As pilhas da vigia de 17 a 19/12 (41 travadas acima de 1 s em 55 h, a pior de 55 s, com 0 ou 1
+jogador) mostravam o tick parado em `PluginManager::fire_blocking`, esperando a resposta de um
+evento (golem na lava da farm, jogador andando ou clicando, água escorrendo, aldeão colhendo), em
+plugins diferentes ao mesmo tempo. Causa: toda chamada a um plugin WASM 0.1 (evento, comando,
+tarefa agendada) passa por uma trava única para todos os plugins (`RootAdmission`, um semáforo de
+1 em fila), e o `fire_blocking` esperava sem limite. Uma chamada lenta de qualquer plugin, ou os
+workers do Tokio ocupados, paravam o tick pelo tempo todo. 0057 a tarefa repetida de um plugin
+pula a vez enquanto a anterior ainda está na fila ou rodando (antes uma nova entrava na fila a
+cada período, sem limite, e o evento do tick esperava atrás de todas). 0058 prazo para os
+plugins responderem a um evento disparado do tick: `event_deadline_ms` (200, 0 = sem limite) na
+seção `[plugins]` do `pumpkin.toml`. Passou do prazo, o evento segue como os plugins que já
+responderam deixaram; se faltou um dos `cancel_on_deadline` (`claims`, `regions`, `login`,
+`clans`), o evento é cancelado (bloco não quebra, dano não entra, login não passa). A chamada que
+já estava rodando termina sozinha, mas a resposta dela é jogada fora, então não mexe no evento
+depois. No segundo seguinte cada evento espera no máximo 10 ms, e nada enquanto a mesma chamada
+segura a trava. O prazo é contado com a própria thread do tick parada (`park_timeout`), então vale
+mesmo com todos os workers do Tokio ocupados (o `tokio::time::timeout` não dispara nesse caso; o
+teste `deadline_holds_with_every_tokio_worker_busy` falha com ele). Um aviso por travada no log
+(no máximo 20 por hora): `[plugins] prazo de evento estourado: <evento> esperou <ms> por <plugins>
+(o lock dos plugins esta com <plugin> ha <ms>); evento cancelado|segue`, que diz qual plugin
+segurava a trava. 0059 o `EntityDamageEvent` só sai quando o golpe passa pelo tempo de
+invulnerabilidade, como no Bukkit (o golem na lava disparava um por tick nos plugins; um golem na
+lava: 91 eventos em 10 s antes, 10 depois), e o `latest.log` ganha a hora no começo de cada linha
+(`logging.timestamp` só valia para o console).
+
+Medido no Mac (binário sem LTO, `tests/bots/plugins-carga.sh`: os 13 plugins, 6 bots andando,
+golems na lava, água escorrendo, 60 s) com um plugin travando 4 s a cada 10 s (gancho de teste,
+fora do patch): antes 10 travadas da vigia, pior tick 4,06 s, média 18 a 31 ms; depois nenhuma
+travada, pior tick 212 ms, média 3,3 ms. Sem plugin travado, tick médio igual dentro do ruído
+(antes 6,1 e 6,6 ms, depois 6,6 e 7,3 ms) e nenhum prazo estourado. Testes: unitários
+(`cargo test -p pumpkin-core plugin::`, `-p pumpkin-wasm-host-common`), `tests/bots/plugins-carga.sh`,
+`vigia.sh` e `todos-plugins.sh` (a falha "Eve nao quebra" é a mesma no binário antigo).
 
 O binário de 16/12/2026 com os patches 0001 a 0036 e 0040 a 0046 tem sha256
 `3e141b23a660952234b180d3fd4b31ee878d36528296abc942e9dadf4c6bf715`, no painel desde o reinício
@@ -210,3 +251,102 @@ arada, e se um plugin cancelar ela continua. O `claims` já recusa a quebra em t
 na faixa de um clan pacífico, com o mesmo aviso e o alerta para a staff; o `blocklog` registra
 quem pisou. Teste: `tests/bots/plantacao-pisoteio.sh` (o `mcbot` ganhou o `move ... 0`, que move
 no ar para o servidor contar a queda).
+
+0060 a 0065 (bugs relatados pelos jogadores em 17 a 19/12, ainda não estão no painel):
+
+- 0060 os barris das trial chambers vêm com loot: o barril do Pumpkin descartava o `LootTable` ao
+  carregar e saía vazio (os do corredor usam `chests/trial_chambers/corridor`, os do cruzamento
+  `intersection_barrel`). Agora guarda o loot pendente e enche na primeira abertura, como o baú
+  (`RandomizableContainerBlockEntity` do jogo oficial). Os baús das trial chambers já vinham com
+  loot.
+- 0061 Passos Profundos funciona (issue #113): o efeito `attributes` dos encantamentos vira
+  modificador de atributo enquanto o item está no slot do encantamento, como o
+  `EnchantmentAttributeEffect` do jogo oficial. Sem isso o cliente nunca recebia o
+  `water_movement_efficiency` e nadava na velocidade normal. Os outros encantamentos com
+  `attributes` também ganham o atributo (Agilidade, Respiração, Afinidade Aquática, Proteção contra
+  Explosões e Fogo, Golpe Cortante); Agilidade vale no cliente, os outros dependem de o Pumpkin ler
+  o atributo. Backport dos dados do upstream #5009 e da parte de atributos do #5044 (a Eficiência
+  continua com o código que já existia).
+- 0062 o cofre (vault) das trial chambers funciona: ele não tinha tick, então ficava apagado e
+  recusava toda chave. Segue o `VaultBlockEntity.Server` do jogo oficial: acende quando chega a 4
+  blocos um jogador que ainda não abriu, apaga a 4,5; a chave abre, 14 ticks depois solta a
+  recompensa pela frente, um item por segundo, e apaga. Quem já abriu fica gravado
+  (`rewarded_players`, até 128) e não abre de novo, nem depois de reiniciar (antes a lista era só
+  da memória). Não faz o item girando dentro nem as partículas até o buraco da chave.
+- 0063 quem dorme aparece na cama para os outros e levanta ao lado dela (issue #106): o servidor
+  mudava a posição de quem deitava sem avisar ninguém, e os outros viam o jogador deitado no chão
+  e depois dentro do chão até sair e entrar. Agora manda a posição para quem vê ao deitar e ao
+  levantar, e levanta num bloco livre ao lado da cama (`BedBlock.findStandUpPosition`), como o
+  upstream #5027.
+- 0064 andaime em andaime estende a estrutura (issue #114), como o `ScaffoldingBlockItem` do jogo
+  oficial: na lateral vai para o topo da coluna, no topo cresce para onde o jogador olha (até 7
+  blocos), agachado vai na face clicada. Antes ia para o lado do bloco clicado, como bloco comum.
+- 0065 pistão não empurra bloco com block entity (issue #67): spawner, baú de cobre, estante,
+  placa, estandarte, ninho de abelha e fogueira das almas eram empurrados e perdiam o conteúdo,
+  porque o Pumpkin procurava o nome do bloco na lista de tipos de block entity. Agora segue o
+  `PistonBaseBlock.isPushable`: `!state.hasBlockEntity()`.
+
+Testes: `tests/bots/trial-chamber.sh` (barril, baú de controle e cofre),
+`passos-profundos.sh`, `cama-posicao.sh` (o `mcbot` ganhou o passo `leavebed` e, com
+`MCBOT_META=1`, a linha `SYNC`), `andaime.sh` e `pistao-entidade.sh`; testes de unidade do cofre
+em `vault.rs`.
+
+0066 (issue #89, ainda não está no painel) os eventos de explosão, pistão e fogo dizem o mundo:
+`BlockExplodeEvent`, `EntityExplodeEvent`, `ExplosionPrimeEvent`, `BlockPistonExtendEvent`,
+`BlockPistonRetractEvent` e `BlockIgniteEvent` ganham o campo `world`, preenchido onde são
+disparados. Sem ele, o `regions` e o `claims` protegiam a área nas mesmas coordenadas em todos
+os mundos: a região do spawn do overworld barrava explosões no End perto de 0,0 (o End Crystal
+não explodia) e um Terreno do overworld barrava TNT e pistão no Nether. Os registros da API v0.1
+dos plugins wasm não podem ganhar campo sem quebrar todo plugin já compilado, então o mundo chega
+por uma função que já existe: dentro do handler, `server.get_world_by_name("minevates:event")`,
+no `server` que o handler recebeu, devolve o mundo do evento (também para `BlockBurnEvent` e
+`BlockSpreadEvent`, que já o tinham). Plugin antigo não pergunta e não muda; plugin novo num
+Pumpkin sem o patch recebe `None` e faz como antes. Os plugins nativos leem `event.world`. Só a
+API v0.1 (a dos nossos plugins) responde; a v0.2 compila com o campo novo mas não responde.
+Teste: `tests/bots/explosao-mundo.sh`.
+
+0069 shulker box não entra em outra shulker box pela tela (issue #128). A tela da shulker usava a
+tela genérica de baú, cujos slots aceitam qualquer item; só o funil e o dropper consultavam o
+`is_valid_slot_for` da shulker. Agora ela tem a própria tela (`create_shulker_box`, tipo de janela
+`minecraft:shulker_box` como no jogo oficial) com o `ShulkerBoxSlot`, que pergunta ao inventário
+se o item pode entrar: clique normal, shift-click, tecla de número e arrastar recusam shulker. O
+slot genérico continua aceitando tudo, porque no jogo oficial a tela de baú, barril e funil não
+consulta o inventário. Shulker que já está dentro de outra fica lá. Testes de unidade em
+`generic_container_screen_handler.rs`; bot `tests/bots/shulker-aninhada.sh` (falha no binário
+antigo nos três caminhos da tela; o funil já recusava).
+
+- 0068 trilho posto ao lado de outro não entorta os que já estavam ligados (issue #130): o trilho
+  comum com 3 trilhos em volta recalculava a forma a cada update de vizinho, mesmo ligado nas duas
+  pontas, e puxava o trilho seguinte junto; um trilho ao lado do meio de uma reta virava curva e
+  uma linha dupla virava uma fila de curvas. Agora o T só troca de forma quando a energia de
+  redstone chega, e não por causa de outro trilho, como no jogo oficial (tirar a energia não
+  desfaz a troca). As formas do teste vêm de um servidor oficial 26.4 com os mesmos trilhos
+  postos na mesma ordem. Teste: `tests/bots/trilhos-curva.sh` (o `mcbot` ganhou o passo `look`).
+
+0067 (issue #95, ainda não está no painel) o servidor usa o mimalloc no lugar do malloc do glibc.
+No painel (container de 8 GB) o processo sobe de uns 3 GB para uns 7 GB em 2 dias; a suspeita é o
+malloc do glibc segurando memória já liberada, espalhada pelas arenas das ~47 threads, sem
+devolver ao sistema. O mimalloc devolve as páginas livres ao sistema e não cria uma arena por
+thread. Mudança grande: todo o servidor passa a alocar por ele, então pode quebrar algo que os
+testes não pegaram.
+
+Para desligar sem recompilar, crie um arquivo vazio `malloc-system` na pasta do servidor (ao
+lado do binário) e reinicie; apague e reinicie para voltar ao mimalloc. Pelo `tools/painel.py`
+dá para criar e apagar o arquivo; a linha de inicialização do nosso painel (`./pumpkin`) não pode
+ser editada pela conta, por isso o arquivo. A variável `MINEVATES_MALLOC=system` faz o mesmo onde
+der para definir. No modo system com glibc, o servidor também limita as arenas a 2 (o mesmo que
+`MALLOC_ARENA_MAX=2`, chamando `mallopt` ao ligar), que foi o que segurou menos memória no teste
+abaixo. A escolha é feita uma vez, na primeira alocação do processo, e não muda mais (a memória é
+sempre liberada por quem a deu); vale até o próximo reinício. A segunda linha do log ao ligar diz
+qual está ativo: `Memory allocator: mimalloc` ou `Memory allocator: system (malloc-system or
+MINEVATES_MALLOC=system)`. O crate `mimalloc` compila o C dele com o `cc`, e o `cargo zigbuild`
+do build Linux aceita sem flag nova.
+
+Medido em 20/12 com o binário Linux no podman do Mac (x86 emulado, mundo novo, 1 bot
+teleportando para 8 lugares longe e voltando ao spawn, duas vezes, uns 6 min; script fora do
+repo), RSS ao ligar e no fim: glibc 182 e 400 MB; mimalloc 185 e 514 MB; mimalloc com
+`MIMALLOC_PURGE_DELAY=0` 184 e 414 MB; glibc com `MALLOC_ARENA_MAX=2` 105 e 343 MB. Em todos o
+RSS ainda subia no fim. Num teste curto o mimalloc não segurou menos que o glibc; o que o painel
+mostra (crescer por 2 dias) só se confirma lá. Se o mimalloc segurar mais memória no painel,
+o arquivo `malloc-system` volta ao glibc já com as arenas limitadas. Teste de fumaça (`tests/bots/fumaca.sh`, os 12 plugins) passa
+com os dois alocadores no Mac.

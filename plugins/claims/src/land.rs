@@ -345,6 +345,18 @@ impl Book {
         self.claims.iter().find(|c| c.distance(x, z) <= margin)
     }
 
+    /// MINEVATES PATCH: the claims in `dim`, for events that say their world (Pumpkin patch
+    /// 0066); every claim when the event does not say (older Pumpkin), as before.
+    pub fn in_dim<'a>(&'a self, dim: Option<&'a str>) -> impl Iterator<Item = &'a Claim> {
+        self.claims.iter().filter(move |c| dim.is_none_or(|d| c.dim == d))
+    }
+
+    /// A piston outside every claim of its world but within 13 blocks of one could push blocks
+    /// into it.
+    pub fn piston_risk(&self, dim: Option<&str>, x: i32, z: i32) -> bool {
+        !self.in_dim(dim).any(|c| c.covers(x, z)) && self.in_dim(dim).any(|c| c.distance(x, z) <= 13)
+    }
+
     pub fn used(&self, owner: &str) -> i64 {
         self.claims.iter().filter(|c| c.owner == owner).map(Claim::area).sum()
     }
@@ -810,9 +822,24 @@ pub fn preview_code(dim: &str, rect: (i32, i32, i32, i32)) -> String {
 /// MINEVATES PATCH: how far below the eyes of a player Pumpkin puts an item they throw (`Player::drop_item`).
 pub const HAND_BELOW_EYE: f64 = 0.3;
 
-/// MINEVATES PATCH: the same point, but for rounding. An arrow or another throwable leaves 0.2 higher than an item.
-pub fn same_spot(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
-    (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && (a.2 - b.2).abs() < 1e-6
+/// MINEVATES PATCH: whether an item flying at `pos` with `speed` left `hand` one or two ticks ago. Each tick Pumpkin pulls
+/// an item down by 0.04, moves it, and keeps 0.98 of the speed (`ItemEntity::tick`): undone here, that gives the exact
+/// point it left, which an item thrown by somebody else, broken out of a block or lying there does not share. A wall
+/// stops one side of the flight (its speed is 0); on that side it only has to be within reach.
+pub fn thrown_from(hand: (f64, f64, f64), pos: (f64, f64, f64), speed: (f64, f64, f64)) -> bool {
+    let (mut at, mut speed) = (pos, speed);
+    let side = |at: f64, hand: f64, speed: f64| (at - hand).abs() < 1e-6 || speed == 0.0 && (at - hand).abs() < 0.7;
+    for tick in 0..=2 {
+        if tick > 0 {
+            speed = (speed.0 / 0.98, speed.1 / 0.98, speed.2 / 0.98);
+            at = (at.0 - speed.0, at.1 - speed.1, at.2 - speed.2);
+            speed.1 += 0.04;
+        }
+        if (at.1 - hand.1).abs() < 1e-6 && side(at.0, hand.0, speed.0) && side(at.2, hand.2, speed.2) {
+            return true;
+        }
+    }
+    false
 }
 
 /// MINEVATES PATCH: the question of `/claim apagar`; the button answers for this claim only.
@@ -1081,6 +1108,7 @@ pub fn safe_for_border(block_name: &str) -> bool {
         "pot", "table", "lectern", "grindstone", "stonecutter", "bell", "chain", "rod", "egg", "coral", "pickle",
         "scaffolding", "azalea", "dripleaf", "dripstone", "amethyst_cluster", "amethyst_bud", "conduit", "beacon", "portal", "spawner",
         "sensor", "shrieker", "daylight_detector", "repeater", "comparator", "piston", "bamboo", "powder_snow",
+        "brewing_stand", "heavy_core", "chorus",
     ];
     b != "snow" && (b == "bedrock" || !UNSAFE.iter().any(|u| b.contains(u)))
 }
@@ -1272,6 +1300,26 @@ mod tests {
         let mut b = Book::default();
         b.create(cfg, "amy", "Amy", OW, (0, 0), (19, 19), 1000, 1).unwrap();
         b
+    }
+
+    #[test]
+    fn explosions_and_pistons_only_see_their_world() {
+        const NE: &str = "minecraft:the_nether";
+        let cfg = Config::default().cleaned();
+        let b = book_with(&cfg);
+        let c = &b.claims[0];
+        let (x, z) = (c.x1, c.z1);
+        assert_eq!(b.in_dim(Some(OW)).count(), b.claims.len());
+        assert_eq!(b.in_dim(Some(NE)).count(), 0);
+        // Older Pumpkin, no world: every claim counts
+        assert_eq!(b.in_dim(None).count(), b.claims.len());
+        // A piston just outside the claim
+        assert!(b.piston_risk(Some(OW), x - 3, z));
+        assert!(!b.piston_risk(Some(NE), x - 3, z));
+        assert!(b.piston_risk(None, x - 3, z));
+        // Inside it, or far away, it is not ours to stop
+        assert!(!b.piston_risk(Some(OW), x, z));
+        assert!(!b.piston_risk(Some(OW), x - 30, z));
     }
 
     #[test]
@@ -1575,7 +1623,6 @@ mod tests {
         assert!(text.contains("21 x 21") && text.contains("&eEve") && text.contains("441 blocos") && text.contains("11.938"));
         assert!(text.contains("|/claim confirmar 21,-5,40,overworld|") && text.contains("|/claim cancelar]]"));
         assert_ne!(preview_code(OW, (-5, 40, 15, 60)), preview_code("minecraft:the_nether", (-5, 40, 15, 60)));
-        assert!(same_spot((0.5, 121.32, 0.5), (0.5, 121.320_000_000_1, 0.5)) && !same_spot((0.5, 121.32, 0.5), (0.5, 121.52, 0.5)));
         assert!(max_fits_text(&ms, Some("fulano"), "Fulano", 500, "").contains("outro terreno seu"));
         assert!(max_fits_text(&ms, None, "Fulano", 500, "").contains("seu saldo"));
         assert_eq!(["7", "1.000", "-12.345.678"], [thousands(7), thousands(1000), thousands(-12_345_678)].each_ref().map(String::as_str));
@@ -1673,6 +1720,29 @@ mod tests {
     }
 
     #[test]
+    fn only_the_item_that_left_this_hand_is_the_thrown_shovel() {
+        let hand = (0.5, 121.32, 0.5);
+        let tick = |pos: (f64, f64, f64), v: (f64, f64, f64)| {
+            let v = (v.0, v.1 - 0.04, v.2);
+            ((pos.0 + v.0, pos.1 + v.1, pos.2 + v.2), (v.0 * 0.98, v.1 * 0.98, v.2 * 0.98))
+        };
+        let start = (0.013, 0.127, 0.291);
+        assert!(thrown_from(hand, hand, start));
+        let (pos, v) = tick(hand, start);
+        assert!(thrown_from(hand, pos, v));
+        let (pos2, v2) = tick(pos, v);
+        assert!(thrown_from(hand, pos2, v2));
+        // Against a wall: that side stopped
+        assert!(thrown_from(hand, (pos.0, pos.1, 0.675), (v.0, v.1, 0.0)));
+        // Somebody else beside, a block broken there, an item lying at the feet or falling past
+        let (other, vo) = tick((0.9, 121.32, 0.5), start);
+        assert!(!thrown_from(hand, other, vo));
+        assert!(!thrown_from(hand, (0.6, 120.4, 0.4), (0.02, 0.15, -0.03)));
+        assert!(!thrown_from(hand, (0.5, 120.0, 0.5), (0.0, 0.0, 0.0)));
+        assert!(!thrown_from(hand, (0.5, 121.0, 0.5), (0.0, -0.3, 0.0)));
+    }
+
+    #[test]
     fn glass_border_is_continuous_and_skips_odd_blocks() {
         // step 1 = every block of the perimeter, each once
         let pts = outline_rect(2, 2, 12, 12, 1, Some((0, 0)), 32, 320);
@@ -1682,7 +1752,7 @@ mod tests {
         for ok in ["minecraft:grass_block", "stone", "sand", "bedrock", "snow_block", "oak_planks"] {
             assert!(safe_for_border(ok), "{ok}");
         }
-        for bad in ["air", "water", "chest", "oak_slab", "farmland", "dirt_path", "soul_sand", "snow", "oak_leaves"] {
+        for bad in ["air", "water", "chest", "oak_slab", "farmland", "dirt_path", "soul_sand", "snow", "oak_leaves", "brewing_stand"] {
             assert!(!safe_for_border(bad), "{bad}");
         }
     }

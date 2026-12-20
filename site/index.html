@@ -456,20 +456,36 @@ details.log li b{color:var(--ink)}
       <li><b>Mudou:</b> os comandos de terreno agora ficam todos no <code>/claim</code>: <code>/claim amigo</code> libera alguém, <code>/claim remover</code> tira, <code>/claim lista</code> mostra os seus e <code>/claim apagar</code> apaga.</li>
       <li><b>Mudou:</b> <code>/claim</code> sozinho agora abre um menu. Para criar, use <code>/claim criar</code>. O número é o tamanho, não mais o raio: <code>/claim criar 20</code> faz 20×20.</li>
     </ul>
+  </div></details>
+
+  <details class="log"><summary>20/12 <span>atualização com reinício</span></summary><div>
     <h4>Correções</h4>
     <ul>
       <li>Ao descer do happy ghast com shift, você fica em pé em cima dele: antes, descendo com o ghast subindo, o jogador atravessava o ghast e caía (<a href="https://github.com/mateusrovedaa/minevates/issues/118">#118</a>, feito pelo Rafael).</li>
+      <li>Trial chambers: os cofres acendem quando você chega perto, aceitam a chave e soltam a recompensa, um item por vez. Cada jogador abre cada cofre uma vez. Os barris das trial chambers agora vêm com loot.</li>
+      <li>Passos Profundos funciona: com a bota encantada você nada mais rápido (<a href="https://github.com/mateusrovedaa/minevates/issues/113">#113</a>). Agilidade (andar agachado mais rápido) também passa a valer.</li>
+      <li>Andaime em andaime monta a estrutura: clicando na lateral vai para o topo da coluna, clicando no topo cresce para a frente (<a href="https://github.com/mateusrovedaa/minevates/issues/114">#114</a>).</li>
+      <li>Quem dorme aparece deitado na cama para os outros e levanta ao lado dela, não mais dentro do chão (<a href="https://github.com/mateusrovedaa/minevates/issues/106">#106</a>).</li>
+      <li>O pistão não empurra mais spawner, baú de cobre, estante, ninho de abelha e outros blocos com conteúdo, que perdiam os itens (<a href="https://github.com/mateusrovedaa/minevates/issues/67">#67</a>).</li>
+      <li>A proteção do spawn e dos Terrenos do mundo normal não vale mais no Nether e no End nas mesmas coordenadas: o End Crystal perto do centro do End volta a explodir, e TNT e pistão funcionam no Nether embaixo de um Terreno do mundo normal (<a href="https://github.com/mateusrovedaa/minevates/issues/89">#89</a>; o Gui achou o problema e mandou a primeira correção).</li>
+      <li>Shulker box não entra mais dentro de outra shulker box (<a href="https://github.com/mateusrovedaa/minevates/issues/128">#128</a>).</li>
+      <li>Trilho colocado ao lado de outro não entorta mais os que já estavam ligados: a curva fica como no jogo original (<a href="https://github.com/mateusrovedaa/minevates/issues/130">#130</a>).</li>
+    </ul>
+    <h4>Desempenho</h4>
+    <ul>
+      <li>Menos travadas: o servidor não fica mais parado esperando um plugin lento, depois de 200 ms ele segue o tick (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+      <li>Novo gerenciador de memória no servidor. Estamos acompanhando o uso nos próximos dias.</li>
     </ul>
   </div></details>
 
-  <details class="log" open><summary>16/12 <span>atualização com reinício</span></summary><div>
+  <details class="log"><summary>16/12 <span>atualização com reinício</span></summary><div>
     <h4>Correções</h4>
     <ul>
       <li>Pular na plantação de outro jogador não estraga mais a terra arada: dentro de terrenos e no território de um clan pacífico, pisar vale como quebrar bloco e é bloqueado (<a href="https://github.com/mateusrovedaa/minevates/issues/103">#103</a>).</li>
     </ul>
   </div></details>
 
-  <details class="log" open><summary>16/12, tarde: clan pacífico e canais de chat <span>atualização com reinício</span></summary><div>
+  <details class="log"><summary>16/12, tarde: clan pacífico e canais de chat <span>atualização com reinício</span></summary><div>
     <h4>Clan pacífico (<a href="https://github.com/mateusrovedaa/minevates/issues/103">#103</a>)</h4>
     <ul>
       <li>O líder pode tornar o clan pacífico com <b>/clan pacifico</b> (o comando explica tudo; <b>/clan pacifico confirmar</b> liga). É de graça e só dá para desfazer 7 dias depois.</li>

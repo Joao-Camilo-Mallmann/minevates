@@ -7,7 +7,7 @@ Este guia explica de forma simples como funciona a nova visualização de terren
 ## O que mudou para quem joga
 
 1. **Pá de Terreno exclusiva (`/claim pa`):** agora existe uma pá de ouro própria só para terrenos, indestrutível e que não quebra blocos nem dá dano.
-2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, guarde a pá **e** desligue o `/claim ver`, se ele estiver ligado (com a pá na mão, a linha aparece mesmo com ele desligado).
+2. **Linha de vidro no chão (só você vê):** a borda do terreno vira uma linha de vidro colorido, com um desenho para cada tipo de terreno, com uma luz embaixo (aparece de noite) e concreto nos cantos. Não há partículas. O bloco real não muda, e a linha não quebra enquanto está aparecendo; para mexer nesses blocos, guarde a pá **e** desligue o `/claim ver`, se ele estiver ligado (com a pá na mão, a linha aparece mesmo com ele desligado). Se houver uma prévia do `/claim max` na tela, use também `/claim cancelar`.
 3. **O que aparece:** o terreno onde você está, inteiro (até onde os chunks estão carregados), e os vizinhos a até 4 blocos; em área livre, os terrenos a até 16 blocos.
 4. **Prévia ao vivo:** ao clicar no primeiro canto (ou ao redimensionar um terreno), você vê a área mudar em tempo real enquanto anda até o segundo canto.
 5. **Maior terreno possível (`/claim max`):** desenha no chão, em branco, o maior terreno que cabe onde você está, mostra o custo e o que impede um maior, e só cria depois do botão **[CRIAR]** no chat (ou de `/claim confirmar`), em até 60 segundos.
@@ -79,7 +79,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 - `/claim pa` só entrega com a **mão principal vazia** e para quem ainda não tem uma pá. Entre um pedido e outro há **5 segundos** de espera.
 - A pá não quebra blocos, não dá dano, não interage com animais nem entidades, não abre caminho na terra e não apaga fogueira.
-- Jogar fora (`Q` na mão, `Q` no inventário ou arrastar para fora da janela) apaga a pá. Quando ela é arrastada para fora, o plugin barra a pá antes de ela cair no chão, e só ela: o item que outra pessoa jogar ali perto, no mesmo instante, continua no chão. Não dá para guardar em baú, ender chest, fornalha, funil ou bigorna, pôr na grade 2×2 nem pendurar em moldura ou suporte de armadura.
+- Jogar fora (`Q` na mão, `Q` no inventário ou arrastar para fora da janela) apaga a pá. Quando ela é arrastada para fora, o servidor a remove no tick seguinte (0,05 s), e só ela: o item que outra pessoa jogar ali perto, no mesmo instante, continua no chão. Não dá para guardar em baú, ender chest, fornalha, funil ou bigorna, pôr na grade 2×2 nem pendurar em moldura ou suporte de armadura.
 - Ao morrer, a pá some. Com `keepInventory` ligado, ela fica.
 - **Só a pá do `/claim pa` marca cantos e mostra as linhas.** A pá de ouro comum não marca mais, e nenhuma opção muda isso. Por isso o `/kit terreno`, que dava uma, foi retirado. Quem clica no chão com a pá comum vê um aviso na barra ensinando o `/claim pa`, no máximo a cada **30 segundos**; a pá continua abrindo caminho normalmente.
 - **Mão secundária:** a pá não faz nada ali. Com a mão principal vazia, o clique em terra, grama ou fogueira é recusado, mesmo em área livre. Com outro item na mão principal, o caminho aberto ou a fogueira apagada volta ao normal 2 ticks (0,1 s) depois.
@@ -89,7 +89,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 - Aparecem com a pá na mão principal ou com `/claim ver`. O `/claim ver` volta a ficar desligado quando a pessoa sai do servidor.
 - Dentro de um terreno: ele inteiro, até a distância de visão (no máximo 128 blocos), e até 4 vizinhos que estejam a no máximo 4 blocos da divisa (`adjacent-margin`). Em área livre: até 4 terrenos a no máximo 16 blocos (`view-radius`). De cada vizinho, só aparece o pedaço a até 32 blocos do jogador. São no máximo **5 terrenos** desenhados: o atual nunca perde a vaga, e um terreno aceso pelo graveto, pelo `/claim info` ou pela pá toma a vaga de um vizinho.
 - O limite é de 2.048 blocos desenhados por jogador, contando a luz embaixo do vidro.
-- **Quem está vendo a linha não quebra os blocos dela, nem o dono.** Para quebrar, desligue as linhas: guarde a pá **e** use `/claim ver`, se ele estiver ligado. Quem não está vendo a linha segue as regras normais do terreno.
+- **Quem está vendo a linha não quebra os blocos dela, nem o dono.** Para quebrar, desligue as linhas: guarde a pá **e** use `/claim ver`, se ele estiver ligado. A prévia do `/claim max` continua aparecendo por até 60 segundos: `/claim cancelar` tira na hora. Quem não está vendo a linha segue as regras normais do terreno.
 - A linha não aparece em água, laje, baú e terra arada, nem quando o jogador está a mais de 8 blocos abaixo do chão.
 - Graveto, `/claim info` e clique com a pá acendem a linha daquele terreno por 20 segundos.
 
@@ -119,9 +119,9 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 ### Problemas conhecidos
 
-- Fechar o inventário cheio com a pá no cursor derruba a pá no chão: o Pumpkin não avisa o plugin nesse caso.
+- Fechar o inventário cheio com a pá no cursor derruba a pá no chão: o Pumpkin não avisa o plugin nesse caso. Arrastada para fora por alguém rastejando, ela pode bater no chão antes de ser reconhecida e ficar ali.
 - Se o bloco real mudar por outro meio, como pistão ou comando, o vidro da linha pode continuar no lugar por até 25 segundos, só para quem está vendo.
-- A proteção contra explosões e pistões olha os terrenos de todos os mundos, porque o evento não diz em qual aconteceu. Já era assim antes; o PR #77 trata disso.
+- Num Pumpkin sem o patch 0066, a proteção contra explosões e pistões olha os terrenos de todos os mundos, porque o evento não diz em qual aconteceu. Com o patch, só conta o mundo do evento (issue #89).
 
 ---
 

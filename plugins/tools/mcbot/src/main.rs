@@ -9,6 +9,7 @@
 //! script steps separated by `;`:
 //!   wait <seconds>     cmd <command without />     chat <message>
 //!   move <dx> <dy> <dz> [0] (relative walk, one packet; 0 = in the air)  quit
+//!   look <yaw> [pitch]  (turn; 0 = south, 90 = west, 180 = north, -90 = east)
 //!   MINEVATES PATCH: `swap`, and the hand in `place` and `useitem`
 //!   dig <x> <y> <z> [seconds]   place <x> <y> <z> [face] [hand 1 = off]   drop   swap (F key)   slot <0-8>
 //!   (block coordinates accept `~` and `~N`, relative to the block the bot stands in)
@@ -23,13 +24,14 @@
 //!   dialog <id>  (press a dialog button that sends that custom click)   input <flags>  (keys held)
 //!   respawn  (after a death)   vehicle <x> <y> <z>  (move the vehicle the bot drives, as a driving client does)
 //!   stats  (ask for the statistics; prints `STATS <id>=<value> ...` of the custom ones, 1 = play_time)
+//!   leavebed  (get out of the bed)
 //!   interact <entity id | type=N>   (right click an entity; ids come from the `ENTITY <id>
 //!   type=<n>` lines, `type=N` means the newest entity of that type)   attack <same>
 //! `MCBOT_FIND=a,b` prints `FOUND <text> in <packet>` for every play packet that carries one of
 //! these strings: enough to see an item model or a font reach the client without reading items.
 //! `MCBOT_META=1` prints what entities are told: `META <entity id> <index>:<value> ...` for
 //! entity data (the value types of display entities are read; another type ends the line as
-//! `<index>:type<n>..`), `PASSENGERS <vehicle> [ids]`, `LINK <leashed> <holder>`, `REMOVED [ids]`. It also counts every
+//! `<index>:type<n>..`), `SYNC <id> x y z` (absolute position of another entity), `PASSENGERS <vehicle> [ids]`, `LINK <leashed> <holder>`, `REMOVED [ids]`. It also counts every
 //! play packet: the step `counts` prints `COUNTS <packet>=<n> ...` and `MOVES type<n>=<count>
 //! ...` (movement packets by the type of the entity that moved) since the last `counts`.
 //! Also printed: `BLOCK x y z <state id>` for single block updates, `WINDOW id type title`,
@@ -243,8 +245,12 @@ fn play_move(conn: &Arc<Mutex<Conn>>, p: Pos) {
 }
 
 fn play_move_ground(conn: &Arc<Mutex<Conn>>, p: Pos, ground: bool) {
-    play_move_rot(conn, p, 0.0, 0.0, ground);
+    let (yaw, pitch) = *LOOK.lock().unwrap();
+    play_move_rot(conn, p, yaw, pitch, ground);
 }
+
+/// Where the bot looks (`look` step); every movement packet carries it.
+static LOOK: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 
 fn play_move_rot(conn: &Arc<Mutex<Conn>>, p: Pos, yaw: f32, pitch: f32, ground: bool) {
     let mut b = Vec::new();
@@ -517,6 +523,17 @@ fn main() {
                     let _rot = r.take(3);
                     let data = r.varint().unwrap_or(-1);
                     println!("ENTITY {eid} type={kind} data={data}");
+                } else if meta && id == cb::play::ENTITY_POSITION_SYNC.0 {
+                    // MINEVATES PATCH: where the server says another entity is, for tests/bots/cama-posicao.sh
+                    let eid = r.varint().unwrap_or(-1);
+                    let _path = r.varint(); // 26.3: 0 = straight to the position
+                    let xyz: Vec<f64> = (0..3)
+                        .filter_map(|_| r.take(8).map(|b| f64::from_be_bytes(b.try_into().unwrap())))
+                        .collect();
+                    if let [x, y, z] = xyz[..] {
+                        println!("SYNC {eid} {x:.3} {y:.3} {z:.3}");
+                    }
+                    *moves.lock().unwrap().entry(kinds.get(&eid).copied().unwrap_or(-1)).or_insert(0) += 1;
                 } else if meta
                     && [cb::play::MOVE_ENTITY_POS.0, cb::play::MOVE_ENTITY_POS_ROT.0, cb::play::MOVE_ENTITY_ROT.0, cb::play::ROTATE_HEAD.0, cb::play::ENTITY_POSITION_SYNC.0, cb::play::TELEPORT_ENTITY.0].contains(&id)
                 {
@@ -803,6 +820,14 @@ fn main() {
                 let _ = conn.lock().unwrap().send(sb::play::CHAT.0, &b);
                 println!("SENT {rest}");
             }
+            "look" => {
+                // look <yaw> [pitch]: turn the bot (yaw 0 = south, 90 = west, 180 = north, -90 = east)
+                let v: Vec<f32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+                *LOOK.lock().unwrap() = (v.first().copied().unwrap_or(0.0), v.get(1).copied().unwrap_or(0.0));
+                if let Some(p) = *pos.lock().unwrap() {
+                    play_move(&conn, p);
+                }
+            }
             "move" => {
                 let d: Vec<f64> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
                 let cur = *pos.lock().unwrap();
@@ -1028,6 +1053,11 @@ fn main() {
                     let _ = conn.lock().unwrap().send(sb::play::MOVE_VEHICLE.0, &b);
                     println!("VEHICLE {x:.2} {y:.2} {z:.2}");
                 }
+            }
+            "leavebed" => {
+                // MINEVATES PATCH: press "Leave bed" (player command 0 since 1.21.6)
+                let _ = conn.lock().unwrap().send(sb::play::PLAYER_COMMAND.0, &[0, 0, 0]);
+                println!("LEAVEBED");
             }
             "input" => {
                 // input <flags>: the keys held (1 forward, 2 back, 4 left, 8 right, 16 jump,

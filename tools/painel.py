@@ -13,6 +13,7 @@ Comandos:
     painel.py reiniciar [--mesmo-com-jogadores]
     painel.py deploy ARQUIVO=DESTINO... [--reiniciar]   subir + instalar (+ reiniciar)
     painel.py backup [--pasta P] [--manter N]           baixa o backup mais novo do painel
+    painel.py backup-novo [NOME]         faz um backup agora; no limite, apaga o mais velho antes
     painel.py baixar ORIGEM ARQUIVO      copia um arquivo do servidor para o Mac
     painel.py console [--esperar S] COMANDO...   roda comandos no console e mostra a resposta
                                          (precisa de websockets: uv run --with websockets painel.py console ...)
@@ -274,6 +275,27 @@ def reiniciar(mesmo_com_jogadores=False, matar_se_travar=False):
     sys.exit("Nao ligou em 3 min: veja o console no painel")
 
 
+def backup_novo(nome="manual"):
+    """O agendamento diario enche o limite do painel; como ele, apagamos o mais velho para abrir vaga."""
+    limite = api("GET", "")["attributes"]["feature_limits"]["backups"]
+    todos = [b["attributes"] for b in api("GET", "/backups")["data"]]
+    livres = sorted((b for b in todos if not b["is_locked"]), key=lambda b: b["created_at"])
+    if limite and len(todos) >= limite and livres:
+        velho = livres[0]
+        api("DELETE", f"/backups/{velho['uuid']}")
+        print(f"Apagado do painel (limite de {limite}): {velho['name']}")
+    uuid = api("POST", "/backups", {"name": nome})["attributes"]["uuid"]
+    for _ in range(180):
+        time.sleep(10)
+        b = api("GET", f"/backups/{uuid}")["attributes"]
+        if b["completed_at"]:
+            if not b["is_successful"]:
+                sys.exit(f"Backup {nome} falhou no painel")
+            print(f"Backup pronto: {nome} ({b['bytes'] / 1e6:.0f} MB)")
+            return uuid
+    sys.exit(f"Backup {nome} nao terminou em 30 min")
+
+
 def backup(pasta, manter):
     pasta = os.path.expanduser(pasta)
     os.makedirs(pasta, exist_ok=True)
@@ -345,6 +367,7 @@ def main():
     s = sub.add_parser("reiniciar"); s.add_argument("--mesmo-com-jogadores", action="store_true"); s.add_argument("--matar-se-travar", action="store_true")
     s = sub.add_parser("deploy"); s.add_argument("pares", nargs="+", metavar="ARQUIVO=DESTINO"); s.add_argument("--reiniciar", action="store_true")
     s = sub.add_parser("console"); s.add_argument("comandos", nargs="+"); s.add_argument("--esperar", type=float, default=5)
+    s = sub.add_parser("backup-novo"); s.add_argument("nome", nargs="?", default="manual")
     s = sub.add_parser("backup"); s.add_argument("--pasta", default="~/Minevates-backups"); s.add_argument("--manter", type=int, default=4)
     a = p.parse_args()
     if a.cmd == "status":
@@ -372,6 +395,8 @@ def main():
             reiniciar()
     elif a.cmd == "console":
         console(a.comandos, a.esperar)
+    elif a.cmd == "backup-novo":
+        backup_novo(a.nome)
     elif a.cmd == "backup":
         backup(a.pasta, a.manter)
 

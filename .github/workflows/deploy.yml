@@ -15,6 +15,10 @@ on:
         description: "Reiniciar sem esperar as 6h"
         type: boolean
         default: false
+      changelog:
+        description: "Só postar o changelog e abrir o PR do site (deploy feito à mão)"
+        type: boolean
+        default: false
 
 concurrency: deploy
 
@@ -93,7 +97,7 @@ jobs:
         run: git tag -f implantado && git push -f -q origin implantado
 
       - name: Changelog no Discord e PR do site
-        if: steps.plano.outputs.nada == 'false'
+        if: steps.plano.outputs.nada == 'false' || inputs.changelog
         env:
           DISCORD_WEBHOOK_CHANGELOG: ${{ secrets.DISCORD_WEBHOOK_CHANGELOG }}
           GH_TOKEN: ${{ github.token }}

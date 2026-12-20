@@ -135,15 +135,10 @@ fn cached_top_y(st: &mut State, world: &World, dim: &str, x: i32, z: i32, now: u
     y
 }
 
-/// MINEVATES PATCH: only place the fake center marker block on full solid non-container blocks.
-fn safe_for_center_mark(block_name: &str) -> bool {
-    let b = land::short(block_name).to_ascii_lowercase();
-    const UNSAFE: &[&str] = &[
-        "air", "water", "lava", "chest", "barrel", "shulker", "furnace", "smoker", "hopper", "dropper", "dispenser",
-        "slab", "stairs", "carpet", "fence", "wall", "door", "trapdoor", "bed", "sign", "torch", "lantern", "leaves",
-        "pane", "bars", "rail", "button", "pressure_plate", "lever", "anvil", "cauldron", "composter", "campfire",
-    ];
-    !UNSAFE.iter().any(|u| b.contains(u))
+/// MINEVATES PATCH: only place the fake center marker where a full block stands, by the same rule as the lines: never in
+/// place of a plant, snow or something usable.
+fn safe_for_center_mark(st: &mut State, world: &World, pos: BlockPos) -> bool {
+    matches!(ground_of(st, world.get_block_state_id(pos)), Ground::Safe | Ground::Log)
 }
 
 /// MINEVATES PATCH: most border blocks (glass and the light under it) shown to one player at a time.
@@ -585,7 +580,7 @@ pub(super) fn on_tick(server: Server) {
                     if pv_mark != 0
                         && cy > floor
                         && (cx - x).abs().max((cz - z).abs()) <= view_radius
-                        && safe_for_center_mark(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name)
+                        && safe_for_center_mark(st, &world, BlockPos { x: cx, y: cy, z: cz })
                     {
                         desired_centers.insert((cx, cy, cz), pv_mark);
                     }
@@ -724,7 +719,7 @@ pub(super) fn on_tick(server: Server) {
                             let cp = (cx, cy, cz);
                             let already_marked = st.sessions.get(&k).and_then(|s| s.center_marks.get(&cp)) == Some(&mark_block);
                             if (already_marked && !full_second)
-                                || safe_for_center_mark(&world.get_block(BlockPos { x: cx, y: cy, z: cz }).name)
+                                || safe_for_center_mark(st, &world, BlockPos { x: cx, y: cy, z: cz })
                             {
                                 desired_centers.insert(cp, mark_block);
                             }

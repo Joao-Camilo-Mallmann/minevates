@@ -13,8 +13,9 @@ lista_limpa() {   # a pagina 1 vai do /a em diante: /abandonclaim e /accesstrust
   grep -q "Page 1/" "$W/Alice.log" && ! grep -v "^SENT" "$W/Alice.log" | grep -qE "/(abandon(all)?claim|accesstrust)"
 }
 ajuda_completa() {
-  diz "so voce mexe na sua area" || return 1
-  for x in max criar pa cancelar ver info lista amigo remover explosoes apagar; do grep -q "/claim $x" "$W/Alice.log" || { echo "falta $x"; return 1; }; done
+  local r; r=$(awk '$0=="SENT /claim ajuda"{p=1; next} /^SENT /{p=0} p' "$W/Alice.log")   # so a resposta, sem o que o bot mandou
+  grep -qi "so voce mexe na sua area" <<<"$r" || return 1
+  for x in max criar pa cancelar ver info lista amigo remover explosoes apagar; do grep -q "/claim $x" <<<"$r" || { echo "falta $x"; return 1; }; done
 }
 confere "o roteiro foi ate o fim" diz fim-do-roteiro
 confere "Tab do /claim sugere os novos" eval 'aba 2 | grep -q amigo && aba 2 | grep -q apagar'

@@ -12,7 +12,8 @@ for _ in $(seq 80); do grep -q "passo-3" "$W/Ana.log" && break; sleep 0.5; done;
 trecho() { sed -n "/SENT passo-$1\$/,/SENT passo-$2\$/p" "$W/Ana.log"; }
 confere "o roteiro foi ate o fim" grep -q "passo-3" "$W/Ana.log"
 confere "/kit terreno ensina o /claim pa" grep -q "kit terreno saiu.*/claim pa" "$W/Ana.log"
-confere "/kit terreno nao da a pa antiga" nao tem "clear Ana minecraft:golden_shovel 0" "Found"
+confere "/kit terreno nao da a pa antiga" tem "clear Ana minecraft:golden_shovel 0" "No items were found on player Ana"
+confere "/kit terreno nao da o graveto" tem "clear Ana minecraft:stick 0" "No items were found on player Ana"
 confere "a lista mostra o starter" eval 'trecho 1 2 | grep -q "Kits:.*starter"'
 confere "a lista nao mostra o terreno" eval '! trecho 1 2 | grep -q "Kits:.*terreno"'
 confere "/kit starter continua dando os itens" tem "clear Ana minecraft:bread 0" "Found 16"

@@ -2,6 +2,7 @@
 # Pa de Terreno arrastada (claims): so ela some, nunca o item de outra pessoa. O Bob joga 64 terras no chao,
 # uma por vez. Ao lado, a Eve comeca a arrastar a pa dentro do inventario varias vezes (o clique chega como
 # "fora da janela", slot -999, mas nao joga nada) e, no meio disso, joga a pa fora. Nenhuma terra pode sumir.
+# Depois, o Ivo joga a pa contra uma parede e a Ana, dentro da agua.
 source "$(dirname "$0")/lib.sh"
 servidor claims
 repete() { local i; for i in $(seq "$1"); do printf '%s; ' "$2"; done; }
@@ -12,7 +13,7 @@ chao() { tem "execute as @e[type=minecraft:item] run data get entity @s" "$1"; }
 bot Bob "wait 16; chat comeca; $(repete 64 "drop; wait 0.2")chat acabou; wait 25; quit"
 c "gamemode survival Bob"; c "fill -8 119 -8 12 119 8 minecraft:stone"; c "fill -8 120 -8 12 125 8 minecraft:air"; c "tp Bob 2.5 120 0.5"
 c "item replace entity Bob weapon.mainhand with minecraft:dirt 64"
-bot Eve "wait 5; cmd claim pa; wait 2; click 36 0 0; wait 1; chat pronta; wait 5; $(repete 60 "click -999 0 5; wait 0.05; click -999 2 5; wait 0.05")click -999 0 0; chat jogou; wait 35; quit"
+bot Eve "wait 5; cmd claim pa; wait 2; click 36 0 0; wait 1; chat pronta; wait 5; $(repete 60 "click -999 0 5; wait 0.05; click -999 2 5; wait 0.05")click -999 0 0; chat jogou; wait 30; quit"
 c "gamemode survival Eve"; c "tp Eve 0.5 120 0.5"
 
 confere "a Eve pegou a pa com o mouse" espera Eve pronta
@@ -26,4 +27,14 @@ confere "a Eve foi avisada, uma vez so" eval '[ "$(grep -c "^BAR .*Pa de Terreno
 sleep 2; c "execute as @e[type=minecraft:item] run tp @s Bob"; sleep 3
 TOTAL=$(($(terra Bob) + $(terra Eve)))
 confere "nenhuma terra do Bob sumiu ($TOTAL de 64)" [ "$TOTAL" = 64 ]
+
+c "fill -6 120 1 -4 123 1 minecraft:glass"; c "fill -5 120 -6 -5 122 -6 minecraft:water"
+JOGA="wait 6; cmd claim pa; wait 2; click 36 0 0; wait 1; click -999 0 0; wait 2; chat jogou; wait 20; quit"
+bot Ivo "$JOGA"; c "gamemode survival Ivo"; c "tp Ivo -4.5 120 0.69"
+bot Ana "$JOGA"; c "gamemode survival Ana"; c "tp Ana -4.5 120 -5.5"
+for b in "Ivo contra a parede" "Ana dentro da agua"; do
+  confere "${b#* }: a pa foi jogada" espera "${b%% *}" jogou
+  confere "${b#* }: ela sumiu, com aviso" grep -q "^BAR .*Pa de Terreno sumiu" "$W/${b%% *}.log"
+done
+confere "nenhuma pa ficou no chao" nao chao golden_shovel
 fim

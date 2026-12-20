@@ -14,5 +14,6 @@ confere "/help mostra como ver a lista completa" mostra /help passo-1 "/help 1"
 confere "/help nao mostra a lista do Pumpkin" nao mostra /help passo-1 "Page 1/"
 confere "/help claim explica o comando" mostra "/help claim" passo-2 "Protege a sua base"
 confere "/help 1 mostra a lista do Pumpkin" mostra "/help 1" passo-3 "Page 1/"
-confere "/helpop continua funcionando" nao mostra "/helpop oi" passo-4 "Ajuda do servidor"
+confere "/helpop chega na equipe" mostra "/helpop oi" passo-4 "Enviado para a equipe"
+confere "/helpop nao vira o /help" nao mostra "/helpop oi" passo-4 "Ajuda do servidor"
 fim

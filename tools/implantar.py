@@ -83,6 +83,7 @@ def aplicar(binario):
     if not pares:
         print("Nada a subir")
         return
+    painel.backup_novo("antes do deploy " + time.strftime("%d/%m %H:%M"))
     for destino, arquivo in pares.items():  # .novo nao mexe no servidor ligado
         painel.subir(arquivo, destino)
     if painel.estado() == "running":
@@ -139,15 +140,27 @@ def changelog(data):
     marca = "leva à issue do GitHub onde ele foi pedido e discutido.</p>\n"
     with open(SITE, "w", encoding="utf-8") as f:
         f.write(texto.replace(marca, marca + novo, 1))
-    msg = f"**Atualização de {data}** (no ar desde o reinício das 6h)\n{para_discord(corpo)}"
+    msg = f"**Atualização de {data}** (já no ar)\n{para_discord(corpo)}"
     gancho = os.environ.get("DISCORD_WEBHOOK_CHANGELOG")
     if not gancho:
         print(msg)
         return
-    req = urllib.request.Request(gancho, data=json.dumps({"content": msg[:2000]}).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": painel.UA})
-    urllib.request.urlopen(req, timeout=30)
+    for parte in partes(msg):
+        req = urllib.request.Request(gancho, data=json.dumps({"content": parte}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": painel.UA})
+        urllib.request.urlopen(req, timeout=30)
     print("Postado no Discord")
+
+
+def partes(msg, limite=2000):
+    """O Discord recusa mensagem com mais de 2000 caracteres: quebra nas linhas."""
+    blocos, atual = [], ""
+    for linha in msg.splitlines():
+        if atual and len(atual) + 1 + len(linha) > limite:
+            blocos.append(atual)
+            atual = ""
+        atual = f"{atual}\n{linha}" if atual else linha[:limite]
+    return blocos + [atual]
 
 
 if __name__ == "__main__":

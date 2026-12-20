@@ -1,11 +1,12 @@
 //! Protection event handlers for Claims. MINEVATES PATCH: split out of `plugin.rs`.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use mcsv_common as c;
 use pumpkin_plugin_api::common::{BlockPos, ClickType, Hand};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
-    BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EntitySpawnEvent, EventHandler, EventPriority, FromIntoEvent,
+    BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
     InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerCommandSendEvent, PlayerDeathEvent,
     PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent,
     SignChangeEvent,
@@ -353,19 +354,22 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
     }
 }
 
-/// Explosions carry no world, so a claim at these columns in any dimension counts.
-fn blast_blocked(x: i32, z: i32) -> bool {
+/// MINEVATES PATCH: only the claims of the explosion's world when Pumpkin says which (patch 0066);
+/// with an older one, a claim at these columns in any dimension counts, as before.
+fn blast_blocked(server: &Server, x: i32, z: i32) -> bool {
+    let dim = c::event_dimension(server);
+    let dim = dim.as_deref();
     // MINEVATES PATCH: a peaceful clan's band too (issue #103)
     try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
-        st.cfg.protect_explosions && st.book.claims.iter().any(|cl| !cl.explosions && cl.distance(x, z) <= 6)
-            || st.book.claims.iter().any(|cl| st.pacificos.iter().any(|p| p.membros.contains(&cl.owner)) && cl.distance(x, z) <= st.cfg.pacifico_faixa + 6)
+        st.cfg.protect_explosions && st.book.in_dim(dim).any(|cl| !cl.explosions && cl.distance(x, z) <= 6)
+            || st.book.in_dim(dim).any(|cl| st.pacificos.iter().any(|p| p.membros.contains(&cl.owner)) && cl.distance(x, z) <= st.cfg.pacifico_faixa + 6)
     })
 }
 
 struct OnEntityExplode;
 impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
-    fn handle(&self, _server: Server, mut e: Data<EntityExplodeEvent>) -> Data<EntityExplodeEvent> {
-        if blast_blocked(e.position.0.floor() as i32, e.position.2.floor() as i32) {
+    fn handle(&self, server: Server, mut e: Data<EntityExplodeEvent>) -> Data<EntityExplodeEvent> {
+        if blast_blocked(&server, e.position.0.floor() as i32, e.position.2.floor() as i32) {
             debug(&format!("explosao bloqueada perto de terreno em {:.0},{:.0}", e.position.0, e.position.2));
             e.cancelled = true;
         }
@@ -375,8 +379,8 @@ impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
 
 struct OnBlockExplode;
 impl EventHandler<BlockExplodeEvent> for OnBlockExplode {
-    fn handle(&self, _server: Server, mut e: Data<BlockExplodeEvent>) -> Data<BlockExplodeEvent> {
-        if blast_blocked(e.block_pos.x, e.block_pos.z) {
+    fn handle(&self, server: Server, mut e: Data<BlockExplodeEvent>) -> Data<BlockExplodeEvent> {
+        if blast_blocked(&server, e.block_pos.x, e.block_pos.z) {
             debug(&format!("explosao bloqueada perto de terreno em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
@@ -415,17 +419,17 @@ impl EventHandler<BlockFromToEvent> for OnFlow {
     }
 }
 
-/// A piston outside every claim but right beside one could push blocks into it.
-fn piston_blocked(x: i32, z: i32) -> bool {
-    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
-        st.cfg.protect_pistons && !st.book.claims.iter().any(|cl| cl.covers(x, z)) && st.book.near_any(x, z, 13).is_some()
-    })
+/// A piston outside every claim but right beside one could push blocks into it. MINEVATES PATCH:
+/// only claims of the piston's world when Pumpkin says which (patch 0066).
+fn piston_blocked(server: &Server, x: i32, z: i32) -> bool {
+    let dim = c::event_dimension(server);
+    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_pistons && st.book.piston_risk(dim.as_deref(), x, z))
 }
 
 struct OnPistonOut;
 impl EventHandler<BlockPistonExtendEvent> for OnPistonOut {
-    fn handle(&self, _server: Server, mut e: Data<BlockPistonExtendEvent>) -> Data<BlockPistonExtendEvent> {
-        if piston_blocked(e.block_pos.x, e.block_pos.z) {
+    fn handle(&self, server: Server, mut e: Data<BlockPistonExtendEvent>) -> Data<BlockPistonExtendEvent> {
+        if piston_blocked(&server, e.block_pos.x, e.block_pos.z) {
             debug(&format!("pistao bloqueado perto de terreno em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
@@ -435,8 +439,8 @@ impl EventHandler<BlockPistonExtendEvent> for OnPistonOut {
 
 struct OnPistonIn;
 impl EventHandler<BlockPistonRetractEvent> for OnPistonIn {
-    fn handle(&self, _server: Server, mut e: Data<BlockPistonRetractEvent>) -> Data<BlockPistonRetractEvent> {
-        if piston_blocked(e.block_pos.x, e.block_pos.z) {
+    fn handle(&self, server: Server, mut e: Data<BlockPistonRetractEvent>) -> Data<BlockPistonRetractEvent> {
+        if piston_blocked(&server, e.block_pos.x, e.block_pos.z) {
             debug(&format!("pistao bloqueado perto de terreno em {},{}", e.block_pos.x, e.block_pos.z));
             e.cancelled = true;
         }
@@ -641,6 +645,8 @@ fn shovel_gone(p: &Player) {
 struct OnDrop;
 impl EventHandler<PlayerDropItemEvent> for OnDrop {
     fn handle(&self, _server: Server, mut e: Data<PlayerDropItemEvent>) -> Data<PlayerDropItemEvent> {
+        // This item leaves the same hand as a shovel thrown right before
+        forget_thrown(&e.player);
         if !e.cancelled && holding_exclusive_shovel(&e.player) {
             e.cancelled = true;
             e.player.set_inventory_item(e.player.get_selected_slot(), None);
@@ -650,67 +656,71 @@ impl EventHandler<PlayerDropItemEvent> for OnDrop {
     }
 }
 
-/// MINEVATES PATCH: a click outside the window with the claim shovel on the cursor, waiting for the item it throws.
-struct Thrown {
-    who: String,
-    /// Where the server puts an item leaving this player's hand.
-    at: (f64, f64, f64),
-    until_ms: u64,
-}
-
-/// Apart from `STATE`, so that an item appearing in the world costs one look at an empty list.
-static THROWN: Mutex<Vec<Thrown>> = Mutex::new(Vec::new());
+/// MINEVATES PATCH: a click outside the window with the claim shovel on the cursor: the player and the number of the click.
+static THROWN: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+static CLICKS: AtomicU64 = AtomicU64::new(0);
 
 /// Never held during a call to the server, which may come back into another handler.
-fn thrown() -> MutexGuard<'static, Vec<Thrown>> {
+fn thrown() -> MutexGuard<'static, Vec<(String, u64)>> {
     THROWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// MINEVATES PATCH: a plugin cannot empty the mouse cursor, so the shovel does leave it. Pumpkin throws it right after this
-/// event, in the same call, and `OnItemThrown` stops it there. The start of a drag inside the window looks just like this
-/// click but throws nothing: the next click forgets it.
-fn expect_thrown_shovel(p: &Player) {
-    let eye = p.as_entity().get_eye_position();
-    thrown().push(Thrown { who: p.get_name(), at: (eye.0, eye.1 - land::HAND_BELOW_EYE, eye.2), until_ms: now_ms() + 250 });
+/// Nothing was thrown after all, or something else may have been: when in doubt the shovel stays on the ground.
+fn forget_thrown(p: &Player) {
+    if !thrown().is_empty() {
+        let name = p.get_name();
+        thrown().retain(|(who, _)| *who != name);
+    }
 }
 
-/// MINEVATES PATCH: the thrown claim shovel never reaches the ground. The exact spot tells it from everything else: other
-/// items appear in other hands or scattered over a block, so nobody else's item is ever touched.
-struct OnItemThrown;
-impl EventHandler<EntitySpawnEvent> for OnItemThrown {
-    fn handle(&self, server: Server, mut e: Data<EntitySpawnEvent>) -> Data<EntitySpawnEvent> {
-        let who = {
-            let mut list = thrown();
-            if list.is_empty() || e.cancelled {
-                return e;
-            }
-            let now = now_ms();
-            list.retain(|t| t.until_ms > now);
-            let Some(i) = list.iter().position(|t| land::same_spot(t.at, e.position)) else { return e };
-            list.swap_remove(i).who
-        };
-        e.cancelled = true;
-        if let Some(p) = server.get_all_players().into_iter().find(|p| p.get_name() == who) {
-            shovel_gone(&p);
+/// MINEVATES PATCH: a plugin cannot empty the mouse cursor, so the shovel dragged out of the window does leave it. It is
+/// taken away on the next tick, long before anyone can pick it up (40 ticks). An item says neither what it is nor who
+/// threw it, but its flight says where it came from: only one that left this hand is removed, never the newest or the
+/// nearest, which may be somebody else's. Not on `EntitySpawnEvent`: that costs 0.2 ms for every item of the server.
+fn remove_thrown_shovel(server: &Server, p: &Player) {
+    let eye = p.as_entity().get_eye_position();
+    let hand = (eye.0, eye.1 - land::HAND_BELOW_EYE, eye.2);
+    let (name, dim) = (p.get_name(), p.get_world().get_dimension());
+    let click = CLICKS.fetch_add(1, Ordering::Relaxed);
+    thrown().push((name.clone(), click));
+    server.schedule_delayed_task(1, move |server| {
+        let waiting = thrown().len();
+        thrown().retain(|(_, n)| *n != click);
+        if thrown().len() == waiting {
+            return;
         }
-        e
-    }
+        let player = server.get_all_players().into_iter().find(|p| p.get_name() == name);
+        let entities = match &player {
+            Some(p) if p.get_world().get_dimension() == dim => p.as_entity().get_nearby_entities(4.0, 4.0, 4.0),
+            // Gone in the meantime: the shovel goes all the same
+            _ => server.get_all_worlds().into_iter().find(|w| w.get_dimension() == dim).map(|w| w.get_entities()).unwrap_or_default(),
+        };
+        let mut from_hand = entities
+            .into_iter()
+            .filter(|x| matches!(x.get_type(), EntityType::Item) && land::thrown_from(hand, x.get_position(), x.get_velocity()));
+        if let (Some(shovel), None) = (from_hand.next(), from_hand.next()) {
+            shovel.remove();
+            if let Some(p) = &player {
+                shovel_gone(p);
+            }
+        }
+    });
 }
 
 /// MINEVATES PATCH: the claim shovel goes nowhere but the player's own slots: no container, furnace or 2x2 craft grid.
 /// Thrown out of the inventory, it is gone.
 struct OnInventoryClick;
 impl EventHandler<InventoryClickEvent> for OnInventoryClick {
-    fn handle(&self, _server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
-        if !thrown().is_empty() {
-            let name = e.player.get_name();
-            thrown().retain(|t| t.who != name);
-        }
+    fn handle(&self, server: Server, mut e: Data<InventoryClickEvent>) -> Data<InventoryClickEvent> {
         if e.cancelled {
             return e;
         }
         let on_slot = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel);
         let on_cursor = e.cursor.as_ref().is_some_and(is_exclusive_shovel);
+        // Still on the cursor: the click before was the start of a drag inside the window, not a throw
+        if on_cursor {
+            forget_thrown(&e.player);
+        }
         let hotbar_exclusive = u8::try_from(e.hotbar_button)
             .ok()
             .filter(|&b| b < 9)
@@ -724,7 +734,10 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             strip_exclusive_shovel(&e.player);
             shovel_gone(&e.player);
         } else if on_cursor && e.raw_slot == -999 {
-            expect_thrown_shovel(&e.player);
+            // The end of a drag comes as a middle click
+            if matches!(e.click_type, ClickType::Left | ClickType::Right) {
+                remove_thrown_shovel(&server, &e.player);
+            }
         } else if (on_slot || on_cursor || hotbar_exclusive || offhand_swap) && (e.window_type.is_some() || (0..=4).contains(&e.raw_slot)) {
             e.cancelled = true;
             debug(&format!("{}: clique com a Pa de Terreno em outro inventario bloqueado", e.player.get_name()));
@@ -810,7 +823,6 @@ pub(super) fn register(context: &Context) -> Result<(), String> {
     context.register_event_handler(OnInteract, EventPriority::Normal, true)?;
     context.register_event_handler(OnDrop, EventPriority::Normal, true)?;
     context.register_event_handler(OnInventoryClick, EventPriority::Normal, true)?;
-    context.register_event_handler(OnItemThrown, EventPriority::Normal, true)?;
     context.register_event_handler(OnBucketEmpty, EventPriority::Normal, true)?;
     context.register_event_handler(OnBucketFill, EventPriority::Normal, true)?;
     context.register_event_handler(OnSign, EventPriority::Normal, true)?;
