@@ -197,6 +197,13 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   `eventos`). O holograma fica 2 blocos acima da casa do clan, feito pelo
   `basics` quando alguém passa a até 128 blocos (pedido `holo` por IPC). Pisar na plantação
   também é bloqueado, mas precisa do Pumpkin com o patch 0054.
+  Espera para entrar em clan (issue #76): com `espera-entrar-min` acima de 0
+  (padrão 0, o servidor usa 60), quem sai com `/clan leave` só entra em outro
+  clan, ou cria um, depois desse tempo. O `/clan leave` avisa e pede
+  `/clan leave confirmar`. Quem é expulso espera só para voltar ao mesmo clan;
+  no `/clan disband`, só o líder espera. A espera fica em `clans.json`, campo
+  `saidas` (o `clans` oficial ignora o campo). A administração libera antes
+  com `/clan liberar <jogador>` (também no console).
 
 - `regions` e `claims`: explosão, pistão e fogo só olham a região ou o Terreno do mundo onde
   aconteceram (issue #89). Antes os eventos não diziam o mundo e a proteção valia nas mesmas
@@ -218,7 +225,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `claims-0.10.1-minevates.wasm`
   sha256 `2bb29752aa4fc76aa2faf3e55579b2c1479463ec243ebdfc2df801ec61fababd`
 - `clans-0.10.1-minevates.wasm`
-  sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
+  sha256 `882a2745862c7af1d26d81f649355de65f9ecc7a58e54aae6a4a643738c14313`
 - `eventos-minevates.wasm`
   sha256 `5d7d66be7e51a00c11f9458c76043e1335f0777c3794392b8af90707812a15f9`
 - `graves-0.10.1-minevates.wasm`
