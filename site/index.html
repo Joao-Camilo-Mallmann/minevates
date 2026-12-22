@@ -284,7 +284,7 @@ details.log li b{color:var(--ink)}
         <tr><td><code>/cc</code></td><td>Passa a falar no chat do clan até você trocar de canal ou sair do servidor.</td></tr>
         <tr><td><code>/clan home</code></td><td>Vai para a base do clan após 3 segundos parado.</td></tr>
         <tr><td><code>/clan caixa</code></td><td>Mostra o caixa do clan. <code>/clan caixa depositar &lt;valor&gt;</code> põe dinheiro nele.</td></tr>
-        <tr><td><code>/clan leave</code></td><td>Sai do clan. O líder precisa antes passar a liderança ou desfazer o clan.</td></tr>
+        <tr><td><code>/clan leave</code></td><td>Sai do clan. O líder precisa antes passar a liderança ou desfazer o clan. Depois de sair, você espera 1 hora para entrar em outro clan, criar um ou voltar; por isso o comando avisa e pede <code>/clan leave confirmar</code>.</td></tr>
       </tbody></table>
     </div>
     <div class="card">
@@ -459,10 +459,22 @@ details.log li b{color:var(--ink)}
     <h4>Correções</h4>
     <ul>
       <li>Quem entrava no servidor durante uma travada era expulso com "You have been kicked from the server". Agora a entrada espera a travada passar e o jogador entra (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+      <li>Quem ia para o Nether ou o End sumia do TAB de quem ficou em outro mundo, e quem entrava não via no TAB quem estava em outra dimensão. Agora o TAB mostra todos os jogadores do servidor, em qualquer mundo (<a href="https://github.com/mateusrovedaa/minevates/issues/116">#116</a>).</li>
     </ul>
     <h4>Desempenho</h4>
     <ul>
+      <li>De 4 em 4 horas o disco da hospedagem fica lento por alguns minutos, e os plugins esperavam por ele: o chat, os comandos e a entrada no servidor chegavam a parar por segundos. Agora os dados dos plugins ficam na memória e vão para o disco em segundo plano, então essa lentidão não segura mais o jogo (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
       <li>O servidor passa a registrar o que faltou à máquina (processador, disco ou memória) a cada travada, para acharmos de onde vêm as que sobraram (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+    </ul>
+    <h4>Eventos</h4>
+    <ul>
+      <li><b>Natal no Minevates!</b> De 23/12 a 1/1 o spawn ganha pinheiros enfeitados, bonecos de neve turistas e uns cantinhos com neve, e o tempo fica aberto. Tem <b>presentes</b> escondidos pelo spawn: cada um dá um presente para cada jogador (<b>/evento natal</b> mostra quantos são e quantos você achou). À meia-noite do Natal e do Ano Novo tem show de fogos sobre a fonte, e na virada do ano, contagem regressiva.</li>
+      <li>Mais Natal: <b>pisca-pisca</b> no muro do spawn, o <b>Papai Noel</b> na praça (clique nele: um presente por dia para cada jogador), corrida do chat com palavras e perguntas de Natal, e o Baú perdido vira <b>Presente perdido</b>. Na virada do ano, <b>pule 7 ondas</b>: quem entrar na água 7 vezes nos primeiros 10 minutos de 1/1 ganha a sorte do ano.</li>
+      <li>O baú do evento Baú perdido podia ser aberto e quebrado. Agora ele não abre nem quebra: quem achar ganha o prêmio direto.</li>
+    </ul>
+    <h4>Clans</h4>
+    <ul>
+      <li>Quem sai de um clan espera <b>1 hora</b> para entrar em outro, criar um ou voltar ao mesmo. O <b>/clan leave</b> avisa antes e pede confirmação. Quem foi expulso espera só para voltar ao clan de onde saiu, e quando o clan é desfeito só o líder espera (<a href="https://github.com/mateusrovedaa/minevates/issues/76">#76</a>, ideia do Rafael, feito pelo Bernardo).</li>
     </ul>
   </div></details>
 

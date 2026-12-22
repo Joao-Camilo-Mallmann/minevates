@@ -135,6 +135,14 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   O `/clan c` vira `/cc` antes de rodar. Só o `[G]` vai para o Discord; o blocklog guarda os outros como `[perto]` e `[clan TAG]`.
   `livres`, da arena, libera os canais durante a guerra. (`/s` é do `/tphere`.)
   Teste: `tests/bots/canais-chat.sh`.
+- `blocklog`: com o nosso Pumpkin (patch 0075), grava pela pasta `fila`, em memória, que o
+  servidor oferece a um plugin cujos dados ficam no disco: cada gravação vira um arquivo
+  `.lote` lá, e o servidor o acrescenta aos arquivos de `plugins/data/blocklog` em cerca de 1 s.
+  Assim o disco parado (o backup da hospedagem, a cada 4 horas) não segura o blocklog nem a
+  trava que todos os plugins dividem (issue #95). Uma consulta só vê o que o servidor já
+  gravou, então o que aconteceu no último segundo (ou enquanto o disco está parado) aparece um
+  pouco depois. Sem a pasta `fila` (Pumpkin sem o 0075), grava direto no disco como antes, agora
+  sem esperar o `fsync` da tabela de nomes.
 - `basics` e `clans`: se o `basics` não consegue gravar o saldo (disco cheio, sem permissão),
   recusa o `withdraw` de outros plugins com `"error": "could not save"` e volta o saldo em
   memória, e a falha aparece no log (issue #74). `deposit` e `set` continuam valendo em memória
@@ -179,6 +187,13 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   (`discord-webhook`), só no painel: é segredo. Precisa de `fs.read.data`,
   `fs.write.data`, `http.outbound` e `network.dns` no `pumpkin.toml`. Instalado
   em 11/12/2026 com `relampago-ligado = false` (só testes).
+  Temporada de Natal e Ano Novo (`[natal]` no `config.toml`, de 23/12 a 1/1): pinheiros,
+  presentes e neve no spawn, bonecos de neve, pisca-pisca no muro, Papai Noel (um presente
+  por dia), corrida do chat de Natal, "Presente perdido", fogos e sete ondas na virada; tudo
+  sai sozinho no fim.
+  Desenho em `docs/eventos.md`. Os cliques e as quebras do baú perdido e dos presentes
+  passaram a ser tratados na hora (antes o cancelamento era ignorado e o baú abria e
+  quebrava).
   Clan pacífico (issue #103): `/clan pacifico confirmar`, só o líder, de graça;
   trava o PvP em desligado, tira o clan da guerra (a taxa volta ao caixa) e só
   pode ser desfeito `pacifico-dias` (7) depois. O `claims` pergunta ao `clans`
@@ -189,6 +204,13 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   `eventos`). O holograma fica 2 blocos acima da casa do clan, feito pelo
   `basics` quando alguém passa a até 128 blocos (pedido `holo` por IPC). Pisar na plantação
   também é bloqueado, mas precisa do Pumpkin com o patch 0054.
+  Espera para entrar em clan (issue #76): com `espera-entrar-min` acima de 0
+  (padrão 0, o servidor usa 60), quem sai com `/clan leave` só entra em outro
+  clan, ou cria um, depois desse tempo. O `/clan leave` avisa e pede
+  `/clan leave confirmar`. Quem é expulso espera só para voltar ao mesmo clan;
+  no `/clan disband`, só o líder espera. A espera fica em `clans.json`, campo
+  `saidas` (o `clans` oficial ignora o campo). A administração libera antes
+  com `/clan liberar <jogador>` (também no console).
 - `basics`: o `/help` sozinho mostra uma ajuda curta por assunto. O texto padrão vem no
   código; `help-text` no `config.toml` troca, e `help-text = []` volta para a lista do
   Pumpkin. `/help <comando>` e `/help <página>` continuam sendo os dele.
@@ -242,13 +264,13 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `basics-0.10.1-minevates.wasm`
   sha256 `f89530313843b946f6f3f724d57fb6eb5c572980799054f70eae2a620fc1491b`
 - `blocklog-0.10.1-minevates.wasm`
-  sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
+  sha256 `c440d66b8ca3e48708858e8edf218554cd8628d84cd85ac2f10977293624b793`
 - `claims-0.10.1-minevates.wasm`
   sha256 `75cb5abf50fc9f5ff7166e8440d733cf2f465640623b38bc39c80f035ea6a9bb`
 - `clans-0.10.1-minevates.wasm`
-  sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
+  sha256 `882a2745862c7af1d26d81f649355de65f9ecc7a58e54aae6a4a643738c14313`
 - `eventos-minevates.wasm`
-  sha256 `5d7d66be7e51a00c11f9458c76043e1335f0777c3794392b8af90707812a15f9`
+  sha256 `274a3c44f91482c404982641e5309f7a1716c0364272c7688bf2ff38205fa960`
 - `graves-0.10.1-minevates.wasm`
   sha256 `1687af84ad9c8c395f298f950b8a5a43beec0f82b4555584754b36364d3f9e8d`
 - `login-0.10.1-minevates.wasm`

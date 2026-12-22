@@ -305,6 +305,53 @@ Pumpkin sem o patch recebe `None` e faz como antes. Os plugins nativos leem `eve
 API v0.1 (a dos nossos plugins) responde; a v0.2 compila com o campo novo mas não responde.
 Teste: `tests/bots/explosao-mundo.sh`.
 
+0075 (issue #95) os dados dos plugins ficam em memória e uma thread do servidor os copia para o
+disco. Na partida, `plugins/data/<plugin>` é copiada para `/tmp/minevates-dados/<plugin>` (o
+`/tmp` do container é `tmpfs`, 100 MB no painel) e o plugin passa a ler e gravar lá. A cada 1 s e
+ao desligar, a thread `espelho` copia para o disco o que mudou na memória (arquivo temporário e
+depois renomeia) e para a memória o que mudou só no disco (o editor do painel continua valendo),
+a não ser que o plugin grave o arquivo durante a cópia; mudou dos dois lados, vale a memória;
+apagar segue para o outro lado. Mesmo assim, editar pelo painel um arquivo que o plugin também
+grava (saldos, claims, contas) pode perder uma das duas mudanças: edite esses com o servidor
+desligado. Um plugin que confirma algo só depois de gravar (o `withdraw` do Basics, #74) passa a
+confirmar com a gravação em memória: se o processo for morto antes da cópia, a confirmação vale e
+a gravação some. Uma pasta acima de 16 MB
+(o blocklog) fica no disco, assim como as que passarem de 48 MB no total; esse plugin ganha uma
+segunda pasta, `fila`, em memória: grava ali arquivos `.lote` com o que acrescentar e a thread os
+acrescenta aos arquivos do disco, em ordem. Só a thread espera o disco, sem segurar a trava dos
+plugins. Desliga sem `tmpfs` em `/tmp`, fora do Linux ou com um arquivo `dados-no-disco` na pasta
+do servidor. Se o processo for morto à força, perde as gravações dos plugins do último segundo,
+ou todas desde o começo de uma travada do disco, se ela ainda durar; desligar normalmente espera
+a cópia final (que sai no console: `[espelho] copia final para o disco: 0 falha(s)`). O log avisa
+quando os dados passam de 30 s sem chegar ao disco (disco parado ou a thread morreu: outra thread
+vigia) e quando voltam, e quando a memória passa da metade. No laboratório, com o disco de logs, dados e mundo congelado 15 s
+(`dmsetup suspend`) e bots jogando: antes, o blocklog segurou a trava o congelamento inteiro, o
+chat parou 13 a 15 s e quem tentou entrar só entrou com o disco de volta; com o 0075, o chat
+parou no máximo 3 s, quem chegou entrou e se registrou durante o congelamento e nenhum plugin
+segurou a trava por mais que o tempo de calcular a senha do registro (cerca de 250 ms). O
+mesmo com o blocklog acima de 16 MB, gravando pela fila. Testes de unidade em `espelho.rs`
+(cópia nos dois sentidos, fila em ordem, caminho para fora da pasta recusado).
+
+0076 (issue #116) o TAB mostra todos os jogadores do servidor, em qualquer mundo, como no jogo
+oficial. Ao trocar de mundo (portal, `/tp` para outra dimensão, renascer em outra dimensão), o
+Pumpkin tirava o jogador do TAB de quem ficou no mundo de origem, e quem entrava no servidor só
+recebia no TAB os jogadores do mesmo mundo. Agora o jogador só sai do TAB ao sair do servidor, para
+os jogadores de todos os mundos; quem entra recebe e é recebido por todos; e as mudanças no TAB
+(modo de jogo, ping, nome, ordem, visível ou não) chegam a todos os mundos. Teste:
+`tests/bots/tab-dimensoes.sh`.
+
+0074 (issue #95) a vigia registra na partida a memória, a troca e os sistemas de arquivos da
+máquina: `[vigia] maquina:` (MemTotal, MemAvailable, SwapTotal, SwapFree, limite de memória
+travada) e `[vigia] discos:` (o sistema de arquivos da pasta do servidor e cada `tmpfs` com o
+tamanho). Em 20/12 às 20:00 medimos a causa das travadas de hora cheia: o backup dos servidores
+físicos da hospedagem, a cada 4 horas, deixa a gravação em disco entre 5 e 15 s por operação
+durante uns 2 minutos e meio (o normal é 0,18 s); nesse intervalo o Basics ficou 42 s dentro de
+uma gravação de arquivo, segurando a trava que todos os plugins dividem. Com o 0058, o 0070 e o
+0073 o tick não congelou e ninguém foi expulso, mas claims e regions tiveram eventos cancelados.
+Para os dados dos plugins poderem ficar em memória é preciso saber se o container tem `tmpfs` e
+de que tamanho, o que não dá para ver de fora: estas duas linhas dizem. Teste de unidade em
+`vigia.rs`.
+
 0070 a 0073 (issue #95, depois do primeiro dia com o 0058 no painel, 20/12: 3 travadas contra 21
 na véspera, mas 9 jogadores expulsos ao entrar). 0070 o `PlayerLoginEvent` fica fora do prazo de
 200 ms do 0058: ele é disparado da tarefa da conexão, não do tick, então o prazo não protegia

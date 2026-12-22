@@ -6,12 +6,12 @@ login.wasm  b7f24373d9af45228ca431e8cf7890ce90913745a044272db6d213675e4370f7  mo
 perms.wasm  11b6a021638c7c0897aca0dcbde9809c898f794d4ad8f36833e84495d8fce8ac  modificado (traduzido)
 skins.wasm  987ef39c9cce52cb014c00970de271435d86cdd25337982624293094eb5f3bee  modificado (traduzido)
 regions.wasm  6085403fcf4c76e8f9ab16c62d6c7d8c68feff8168e6cbaa3b20ead8473fa852  modificado (traduzido; explosão por mundo)
-blocklog.wasm  8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24  modificado (traduzido)
+blocklog.wasm  c440d66b8ca3e48708858e8edf218554cd8628d84cd85ac2f10977293624b793  modificado (traduzido)
 claims.wasm  75cb5abf50fc9f5ff7166e8440d733cf2f465640623b38bc39c80f035ea6a9bb  modificado (traduzido; explosão e pistão por mundo)
 scripts.wasm  d11b6fbdb65b8058a4efba43811547ab643129461fb6b98e6063ba1b59484960  oficial
 graves.wasm  1687af84ad9c8c395f298f950b8a5a43beec0f82b4555584754b36364d3f9e8d  modificado (traduzido)
 rewards.wasm  6711ac04b65c51a459b159360f5c0f0a95d88fa424ee842b9316475efe7712cd  modificado (traduzido)
 basics.wasm  f89530313843b946f6f3f724d57fb6eb5c572980799054f70eae2a620fc1491b  modificado
-clans.wasm  0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754  modificado
+clans.wasm  882a2745862c7af1d26d81f649355de65f9ecc7a58e54aae6a4a643738c14313  modificado
 oldpvp.wasm  35929bf63fe8cdecc83179a324c9d46aba07d8e0f8ec1a7d93c95aede0768f7a  nosso (minevates/plugins-patch)
-eventos.wasm  5d7d66be7e51a00c11f9458c76043e1335f0777c3794392b8af90707812a15f9  nosso (minevates/plugins-patch)
+eventos.wasm  274a3c44f91482c404982641e5309f7a1716c0364272c7688bf2ff38205fa960  nosso (minevates/plugins-patch)
