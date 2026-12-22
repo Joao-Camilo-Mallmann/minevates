@@ -492,20 +492,20 @@ pub(super) fn on_tick(server: Server) {
     // MINEVATES PATCH: `claim-lines = false` switches every drawing off, the centre marks too
     let center_markers = st.cfg.center_markers && st.cfg.claim_lines;
     let started = super::now_us();
-    let (mut sent, mut lined) = (0u32, 0u32);
+    let mut sent = 0u32;
     ground_recheck(st);
     // MINEVATES PATCH: one allowance of time for everybody: who does not fit waits for the next tick, which starts with them
     let lines = st.sessions.values().filter(|s| !s.cols.is_empty()).count();
     let checks = (TICK_CHECKS / lines.max(1)).clamp(1, PLAYER_CHECKS);
-    let from = if players.is_empty() { 0 } else { st.draw_from % players.len() };
+    // By key: the list changes when somebody joins, leaves or goes to another world
+    let from = land::start_turn(st.draw_from.take(), players.len(), |next| players.iter().position(|p| key(p) == next));
     // MINEVATES PATCH: the claim underfoot and the `/claim max` preview are shown whole, as far as chunks are loaded
     let whole_dist = ((i32::from(server.get_view_distance()) - 1) * 16).clamp(NEAR_DIST, 128);
 
-    st.draw_from = 0;
     for done in 0..players.len() {
         let turn = (from + done) % players.len();
         if done > 0 && super::now_us().saturating_sub(started) > TICK_BUDGET_US {
-            st.draw_from = turn;
+            st.draw_from = Some((key(&players[turn]), turn));
             st.draw.late += (players.len() - done) as u32;
             break;
         }
@@ -765,7 +765,6 @@ pub(super) fn on_tick(server: Server) {
 
         // MINEVATES PATCH: one debug line when the claim underfoot, or what is drawn, changes
         let seen = if draw { (current_id, total_draw, !border.is_empty()) } else { st.sessions.get(&k).map_or((None, 0, false), |s| s.debug_seen) };
-        lined += u32::from(seen.2);
         if st.sessions.get(&k).map_or((None, 0, false), |s| s.debug_seen) != seen {
             let here = match current_idx.and_then(|i| st.book.claims.get(i)) {
                 Some(cl) => format!("no terreno #{} de {}", cl.id, cl.owner_name),
@@ -830,7 +829,10 @@ pub(super) fn on_tick(server: Server) {
     st.draw.sent += sent;
     if st.ticks % 20 == 0 {
         let d = std::mem::take(&mut st.draw);
-        if lined > 0 || d.scans > 0 || d.sent > 0 {
+        // From the sessions, not the loop above: who was left for the next tick has a line too
+        let lined = st.sessions.values().filter(|s| s.debug_seen.2).count();
+        // `atrasados` above 0 = the 8 ms were used up: said even when there is nothing else to say
+        if lined > 0 || d.scans > 0 || d.sent > 0 || d.late > 0 {
             super::debug(&format!(
                 "linhas em 10 s: jogadores={} com_linha={lined} media_us={} pior_us={} colunas={} enviados={} memoria_apagada={} desenhados={} atrasados={}",
                 players.len(),

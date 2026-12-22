@@ -111,8 +111,9 @@ pub(super) struct State {
     pub(super) draw: DrawStats,
     /// MINEVATES PATCH: columns where a player broke or placed a block, and the millisecond to look again from.
     pub(super) ground_recheck: Vec<(String, i32, i32, u64)>,
-    /// MINEVATES PATCH: the player the next drawing starts with, when the last one ran out of time.
-    pub(super) draw_from: usize,
+    /// MINEVATES PATCH: the player the next drawing starts with, when the last one ran out of time: their key, and the
+    /// place they had in the list.
+    pub(super) draw_from: Option<(String, usize)>,
     /// MINEVATES PATCH: of the drawing of the player at hand, whether a chunk under it was not loaded and the columns it
     /// looked at.
     pub(super) draw_missing: bool,
@@ -324,7 +325,7 @@ impl Plugin for Claims {
             border_y_cache: HashMap::new(),
             draw: DrawStats::default(),
             ground_recheck: Vec::new(),
-            draw_from: 0,
+            draw_from: None,
             draw_missing: false,
             draw_cols: Vec::new(),
             ground_kinds: HashMap::new(),

@@ -245,7 +245,10 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   - A linha procura o chão pela colisão do bloco (passa por capim, folha e neve).
   - Permissão de clan: a resposta do `clans` vale 30 s na proteção e no desenho.
     Com o estado do plugin ocupado, a ação é recusada (antes, liberada).
-  - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada.
+  - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada. A cada 10 s
+    sai também `linhas em 10 s: ...`, com o custo do desenho: `atrasados=` conta quantas vezes um
+    jogador, com ou sem linha ligada, ficou para a vez seguinte porque o teto de 8 ms acabou
+    (0 = ninguém ficou de fora).
   - Todas as regras e números: `docs/terrenos-visualizacao.md`, "Todas as regras".
 
 - `regions` e `claims`: explosão, pistão e fogo só olham a região ou o Terreno do mundo onde
@@ -266,7 +269,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `c440d66b8ca3e48708858e8edf218554cd8628d84cd85ac2f10977293624b793`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `75cb5abf50fc9f5ff7166e8440d733cf2f465640623b38bc39c80f035ea6a9bb`
+  sha256 `1e0bf9e7bab3ed4e61be8c83299f87305929682ad01aefb1bc19e388496d162e`
 - `clans-0.10.1-minevates.wasm`
   sha256 `882a2745862c7af1d26d81f649355de65f9ecc7a58e54aae6a4a643738c14313`
 - `eventos-minevates.wasm`

@@ -1166,6 +1166,13 @@ pub fn drawing_order(current: Option<usize>, pinned: &[usize], radar: &[usize]) 
     out
 }
 
+/// MINEVATES PATCH: where in the list of players a drawing starts: with the one the last drawing had no time for, wherever
+/// they are in the list now. `saved` = their key and the place they had. If they left, whoever has that place now is first:
+/// the next in line, or close to it when others left too.
+pub fn start_turn(saved: Option<(String, usize)>, players: usize, place_of: impl FnOnce(&str) -> Option<usize>) -> usize {
+    saved.map_or(0, |(next, at)| place_of(&next).unwrap_or(at)) % players.max(1)
+}
+
 /// MINEVATES PATCH: a peaceful clan (issue #103): its tag and its members' player keys.
 #[derive(Clone, Debug, Default)]
 pub struct Pacifico {
@@ -1555,6 +1562,30 @@ mod tests {
         assert_eq!(drawing_order(Some(9), &[1, 2, 3, 4, 5, 6], &[9]), [9, 1, 2, 3, 4]);
         assert_eq!(drawing_order(None, &[], &[1, 2, 3, 4]), [1, 2, 3, 4]);
         assert_eq!(drawing_order(None, &[8], &[]), [8]);
+    }
+
+    #[test]
+    fn who_was_left_out_is_first_even_if_the_list_changed() {
+        let start = |saved: Option<(&str, usize)>, list: &[&'static str]| {
+            let at = start_turn(saved.map(|(k, i)| (k.to_owned(), i)), list.len(), |next| list.iter().position(|k| *k == next));
+            list.get(at).copied()
+        };
+        let ana = Some(("ana", 3));
+        assert_eq!(start(ana, &["caio", "bia", "davi", "ana", "leo"]), Some("ana"));
+        // Somebody before her left, joined, or went to another world
+        assert_eq!(start(ana, &["caio", "davi", "ana", "leo"]), Some("ana"));
+        assert_eq!(start(ana, &["caio", "bia", "eve", "davi", "ana", "leo"]), Some("ana"));
+        assert_eq!(start(ana, &["ana", "caio"]), Some("ana"));
+        // She left: whoever has her place now, or the first when she was the last
+        assert_eq!(start(ana, &["caio", "bia", "davi", "leo"]), Some("leo"));
+        assert_eq!(start(ana, &["caio", "bia", "davi"]), Some("caio"));
+        // More people left than the place she had, or one player is all there is
+        assert_eq!(start(ana, &["caio", "bia"]), Some("bia"));
+        assert_eq!(start(ana, &["caio"]), Some("caio"));
+        assert_eq!(start(ana, &["ana"]), Some("ana"));
+        // Nobody was left out, or nobody is here
+        assert_eq!(start(None, &["caio", "bia"]), Some("caio"));
+        assert_eq!(start(ana, &[]), None);
     }
 
     #[test]
