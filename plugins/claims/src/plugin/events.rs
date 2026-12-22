@@ -171,8 +171,13 @@ macro_rules! needs_build {
                 let player: fn(&Data<$event>) -> Option<&Player> = $player;
                 let pos: fn(&Data<$event>) -> (i32, i32) = $pos;
                 let (x, z) = pos(&e);
-                if player(&e).is_some_and(|p| !may(p, x, z, land::BUILD)) {
-                    e.cancelled = true;
+                if let Some(p) = player(&e) {
+                    if may(p, x, z, land::BUILD) {
+                        // MINEVATES PATCH: a line drawn on this column follows the new ground
+                        super::visual::ground_touched(p, x, z);
+                    } else {
+                        e.cancelled = true;
+                    }
                 }
                 e
             }
@@ -196,7 +201,9 @@ impl EventHandler<BlockBreakEvent> for OnBreak {
                 debug(&format!("{}: quebra bloqueada, esta com a Pa de Terreno", p.get_name()));
                 return e;
             }
-            if !may(p, e.block_pos.x, e.block_pos.z, land::BUILD) {
+            if may(p, e.block_pos.x, e.block_pos.z, land::BUILD) {
+                super::visual::ground_touched(p, e.block_pos.x, e.block_pos.z);
+            } else {
                 e.cancelled = true;
             }
         }
@@ -498,7 +505,9 @@ impl EventHandler<EntityDamageByEntityEvent> for OnHit {
     fn handle(&self, server: Server, mut e: Data<EntityDamageByEntityEvent>) -> Data<EntityDamageByEntityEvent> {
         let players = server.get_all_players();
         // MINEVATES PATCH: the dedicated claim shovel never deals damage.
-        if let Some(attacker) = players.iter().find(|p| p.as_entity().get_id() as i32 == e.damager_id) {
+        // MINEVATES PATCH: looked up once; an arrow is not a player, and only then is its shooter looked up
+        let direct = players.iter().find(|p| p.as_entity().get_id() as i32 == e.damager_id);
+        if let Some(attacker) = direct {
             if holding_exclusive_shovel(attacker) {
                 e.cancelled = true;
                 c::action_bar(attacker, "&7A Pa de Terreno nao causa dano");
@@ -515,8 +524,11 @@ impl EventHandler<EntityDamageByEntityEvent> for OnHit {
         }
         // A player's own hit, or an arrow whose shooter we saw; a mob's hit is not ours to judge
         let shot_by = try_lock().as_ref().and_then(|g| g.as_ref()).and_then(|st| st.arrows.get(&e.damager_id).map(|(shooter, _)| *shooter));
-        let damager = shot_by.unwrap_or(e.damager_id);
-        let Some(attacker) = players.iter().find(|p| p.as_entity().get_id() as i32 == damager) else { return e };
+        let attacker = match shot_by {
+            Some(shooter) => players.iter().find(|p| p.as_entity().get_id() as i32 == shooter),
+            None => direct,
+        };
+        let Some(attacker) = attacker else { return e };
         if let Some(victim) = players.iter().find(|p| p.as_entity().get_id() as i32 == e.entity_id) {
             if pvp {
                 return e;
@@ -677,6 +689,9 @@ fn forget_thrown(p: &Player) {
 /// taken away on the next tick, long before anyone can pick it up (40 ticks). An item says neither what it is nor who
 /// threw it, but its flight says where it came from: only one that left this hand is removed, never the newest or the
 /// nearest, which may be somebody else's. Not on `EntitySpawnEvent`: that costs 0.2 ms for every item of the server.
+/// It depends on numbers of Pumpkin's item physics (`land::HAND_BELOW_EYE`, and the gravity and drag in
+/// `land::thrown_from`). If they change in an update, no item matches and the shovel only stays on the ground:
+/// `tests/bots/claims-pa-arrasto.sh` fails then, and the numbers have to be copied again.
 fn remove_thrown_shovel(server: &Server, p: &Player) {
     let eye = p.as_entity().get_eye_position();
     let hand = (eye.0, eye.1 - land::HAND_BELOW_EYE, eye.2);
@@ -768,6 +783,9 @@ impl EventHandler<PlayerRespawnEvent> for OnRespawn {
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
             if let Some(session) = st.sessions.get_mut(&key(&e.player)) {
                 session.center_marks.clear();
+                session.drawn = None;
+                // The client dropped the line blocks: they are sent again once it has the chunks, as after a teleport
+                session.last_pos = None;
                 session.suppressed_centers.clear();
             }
         }

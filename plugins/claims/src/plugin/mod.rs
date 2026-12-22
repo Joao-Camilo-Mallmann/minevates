@@ -67,6 +67,22 @@ pub(super) struct Session {
     pub(super) debug_seen: (Option<u64>, usize, bool),
     /// MINEVATES PATCH: cached `max_square_radius` per `(dim, x, z, free, book_version)` to skip scans when standing still.
     pub(super) last_max_sq: Option<(String, i32, i32, i64, u64, Result<land::MaxSquare, Problem>)>,
+    /// MINEVATES PATCH: what the lines on screen were drawn from (`visual::on_tick`). While it stays the same the
+    /// player is not drawn again, until `redraw_at`. `None` = draw again on the next tick.
+    pub(super) drawn: Option<u64>,
+    pub(super) redraw_at: u64,
+    /// MINEVATES PATCH: whose claims were drawn (a number per mix of relations), the ground under the lines, column by column, and the
+    /// next one to look at again (`visual::check_ground`).
+    pub(super) relations: u32,
+    pub(super) cols: Vec<(i32, i32, visual::Column)>,
+    pub(super) col_at: usize,
+}
+
+impl Session {
+    /// MINEVATES PATCH: a line of this player goes over this column.
+    pub(super) fn has_column(&self, x: i32, z: i32) -> bool {
+        self.cols.iter().any(|c| (c.0, c.1) == (x, z))
+    }
 }
 
 pub(super) struct State {
@@ -92,6 +108,15 @@ pub(super) struct State {
     pub(super) border_ids: [(u16, u16, u16); 6],
     /// MINEVATES PATCH: 10-second cache of the ground a border finds in a column and what it may draw there.
     pub(super) border_y_cache: HashMap<String, HashMap<(i32, i32), (visual::Column, u64)>>,
+    pub(super) draw: DrawStats,
+    /// MINEVATES PATCH: columns where a player broke or placed a block, and the millisecond to look again from.
+    pub(super) ground_recheck: Vec<(String, i32, i32, u64)>,
+    /// MINEVATES PATCH: the player the next drawing starts with, when the last one ran out of time.
+    pub(super) draw_from: usize,
+    /// MINEVATES PATCH: of the drawing of the player at hand, whether a chunk under it was not loaded and the columns it
+    /// looked at.
+    pub(super) draw_missing: bool,
+    pub(super) draw_cols: Vec<(i32, i32, visual::Column)>,
     /// MINEVATES PATCH: what each block state means to a border looking for the ground, asked of the server once.
     pub(super) ground_kinds: HashMap<u16, land::Ground>,
     /// MINEVATES PATCH: light shown under the glass: over bare dirt its colour looks muddy, and at night it is lost.
@@ -124,7 +149,7 @@ pub(super) fn try_lock() -> Option<std::sync::MutexGuard<'static, Option<State>>
 }
 
 /// MINEVATES PATCH: why the plugin did something, for a server started with `RUST_LOG=debug`.
-/// Only on actions and changes, never on every tick.
+/// Only on actions and changes, never on every tick (the cost of the lines is one line every 10 s).
 pub(super) fn debug(message: &str) {
     c::log_debug(&format!("claims: {message}"));
 }
@@ -132,6 +157,26 @@ pub(super) fn debug(message: &str) {
 pub(super) fn key(p: &Player) -> String {
     let id = p.get_id();
     format!("{:016x}{:016x}", id.high, id.low)
+}
+
+pub(super) fn now_us() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64)
+}
+
+/// MINEVATES PATCH: what drawing the lines cost since the last debug line about it (one every 10 s).
+#[derive(Default)]
+pub(super) struct DrawStats {
+    pub(super) runs: u32,
+    pub(super) total_us: u64,
+    pub(super) worst_us: u64,
+    /// Columns of ground looked up in the world, and how often the memory of them was emptied.
+    pub(super) scans: u32,
+    pub(super) wipes: u32,
+    /// Block changes sent to players.
+    pub(super) sent: u32,
+    /// Times a player's lines were made again, and times a player was left for the next tick (`TICK_BUDGET_US`).
+    pub(super) drawn: u32,
+    pub(super) late: u32,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -202,10 +247,11 @@ pub(super) fn describe(th: bool, cl: &Claim) -> String {
     )
 }
 
-/// MINEVATES PATCH: how old a clan answer may be, in seconds. The drawing asks all the time and can be a little
-/// late; permission to build cannot, or who just joined (or left) the clan would be refused (or let in).
+/// MINEVATES PATCH: how old a clan answer may be, in seconds, for the drawing and for the permission to build. Both
+/// are 30 s, as on `main`: every question is a call to the `clans` plugin made while this one holds its lock, so who
+/// just joined (or left) a clan may be refused (or let in) for up to 30 s.
 pub(super) const CLAN_SHOWN_SECS: u64 = 30;
-pub(super) const CLAN_TRUST_SECS: u64 = 2;
+pub(super) const CLAN_TRUST_SECS: u64 = 30;
 
 /// MINEVATES PATCH: clan tag of a player, asked to the Clans plugin unless the last answer is newer than `max_age`.
 pub(super) fn clan_tag(st: &mut State, k: &str, max_age: u64) -> Option<String> {
@@ -276,6 +322,11 @@ impl Plugin for Claims {
             border_ids: ["light_blue", "blue", "yellow", "orange", "white", "black"]
                 .map(|color| (id_of(&format!("{color}_stained_glass")), id_of(&format!("{color}_concrete")), id_of(&format!("{color}_carpet")))),
             border_y_cache: HashMap::new(),
+            draw: DrawStats::default(),
+            ground_recheck: Vec::new(),
+            draw_from: 0,
+            draw_missing: false,
+            draw_cols: Vec::new(),
             ground_kinds: HashMap::new(),
             border_base: id_of("sea_lantern"),
             border_black: id_of("black_concrete"),
@@ -290,7 +341,7 @@ impl Plugin for Claims {
 
         commands::register(&context);
         events::register(&context)?;
-        // MINEVATES PATCH: run every 10 ticks (0.5 s) for smooth time-sliced particle borders.
+        // MINEVATES PATCH: every 10 ticks (0.5 s), so a line follows who walks.
         context.schedule_repeating_task(10, 10, visual::on_tick);
         Ok(())
     }

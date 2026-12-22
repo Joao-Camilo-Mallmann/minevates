@@ -22,17 +22,16 @@ breed-limit = true
 breed-max-same = 40
 breed-max-total = 80
 breed-radius = 32.0
-# Visualizacao por proximidade: raio (em blocos) para area livre (view-radius = 16) e margem de
-# adjacencia (adjacent-margin = 4) ao segurar a Pa de Terreno (ou /claim ver), espacamento das
-# bordas, limite de pacotes por ciclo, ciclo smooth (s) e marcador central opcional.
+# Linhas dos terrenos: vidro colorido no chao, com uma luz embaixo e concreto nos cantos. So quem olha
+# ve, e o bloco real nao muda nem quebra enquanto a linha aparece. Aparecem para quem segura a Pa de
+# Terreno ou usa /claim ver.
+# claim-lines = false e a chave de emergencia: desliga todas as linhas, previas e marcadores, sem
+# reiniciar (/claims reload), e o servidor fica como era antes delas. A protecao nao muda.
+claim-lines = true
+# Ate onde aparecem os terrenos vizinhos: em area livre (view-radius, em blocos) e em volta do
+# terreno onde o jogador esta (adjacent-margin). center-markers poe um bloco no centro de cada um.
 view-radius = 16
-outline-step = 4
-max-particles = 100
-refresh-seconds = 1
 adjacent-margin = 4
 center-markers = false
-# Bordas como linha de vidro colorido no chao, com uma luz embaixo e concreto nos cantos. So quem olha ve;
-# o bloco real nao muda nem quebra enquanto a linha aparece. Sem particulas. false = bordas so de particulas.
-border-blocks = true
 # true = as linhas ja comecam ligadas para todo mundo, sem pa nem comando (/claim ver desliga).
 border-always = false

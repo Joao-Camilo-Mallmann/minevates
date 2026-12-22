@@ -3,6 +3,10 @@
 # uma por vez. Ao lado, a Eve comeca a arrastar a pa dentro do inventario varias vezes (o clique chega como
 # "fora da janela", slot -999, mas nao joga nada) e, no meio disso, joga a pa fora. Nenhuma terra pode sumir.
 # Depois, o Ivo joga a pa contra uma parede e a Ana, dentro da agua.
+#
+# Este teste e tambem o alarme da fisica do Pumpkin: o plugin acha a pa arrastada desfazendo o voo do item
+# com numeros copiados do Pumpkin (land::HAND_BELOW_EYE e land::thrown_from). Se uma atualizacao mudar a
+# fisica dos itens, a pa passa a ficar no chao e "a pa nao ficou no chao" falha aqui: copie os numeros de novo.
 source "$(dirname "$0")/lib.sh"
 servidor claims
 repete() { local i; for i in $(seq "$1"); do printf '%s; ' "$2"; done; }

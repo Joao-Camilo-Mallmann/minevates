@@ -9,7 +9,7 @@ use pumpkin_plugin_api::{Context, Server};
 use crate::land::{self, Claim};
 
 use super::tool::{claim_shovel, has_exclusive_shovel, holding_exclusive_shovel};
-use super::visual::{clear_center_marks, show, show_with_budget};
+use super::visual::{clear_center_marks, show};
 use super::{ADMIN_VERBS, NS, PREFIX, Pending, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
 
 fn valid_target(name: &str) -> bool {
@@ -208,6 +208,9 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             }
             // MINEVATES PATCH: /claim ver toggles manual nearby claim visualization without holding the shovel.
             if arg.eq_ignore_ascii_case("ver") || arg.eq_ignore_ascii_case("visualizar") || arg.eq_ignore_ascii_case("view") {
+                if !st.cfg.claim_lines {
+                    return vec!["&eAs linhas dos terrenos estao desligadas neste servidor".to_owned()];
+                }
                 let holding = holding_exclusive_shovel(p);
                 let session = st.sessions.entry(k.clone()).or_default();
                 let on = !session.radar_on.unwrap_or(st.cfg.border_always);
@@ -266,13 +269,8 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     near.truncate(2);
                     near.push(cl.clone());
                 }
-                let mut budget = st.cfg.max_particles;
-                let total = near.len();
-                for (idx, cl) in near.iter().enumerate() {
-                    let share = land::claim_budget_share(budget, total - idx);
-                    let mut local = share;
-                    show_with_budget(st, p, cl, &mut local);
-                    budget -= share - local;
+                for cl in &near {
+                    show(st, p, cl);
                 }
                 return vec![match res {
                     Ok(ms) => {

@@ -196,15 +196,15 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   `kits.toml` do painel ainda tenha o kit.
 - `claims` (issue #73): terrenos visíveis e comandos mais claros. O `plugin.rs` foi
   dividido em `plugin/{mod,commands,events,tool,visual}.rs`.
-  - Linhas no chão (`border-blocks = true`, o padrão mesmo num config antigo): blocos que só quem olha vê
+  - Linhas no chão (`claim-lines = true`, o padrão mesmo num config antigo): blocos que só quem olha vê
     (`send_block_change`), vidro com uma lanterna do mar embaixo e concreto nos
     cantos. O bloco real não muda, e não quebra enquanto a linha aparece. Um desenho
     por relação, para não depender da cor: inteira (seu), tracejada (clan),
     pontilhada (amigo), zebrada com preto (outro). Aparecem com a pá na mão, com
     `/claim ver` ou sempre (`border-always = false`). O terreno atual sai inteiro,
-    até onde há chunks carregados; os vizinhos, até 32 blocos. Com
-    `border-blocks = false`, as bordas são de partículas (`outline-step`,
-    `max-particles`, `refresh-seconds`).
+    até onde há chunks carregados; os vizinhos, até 32 blocos. Não há partículas.
+    `claim-lines = false` é a chave de emergência: com `/claims reload`, todas as
+    linhas somem sem reiniciar e a proteção continua igual.
   - Pá de Terreno (`/claim pa`), a única que marca cantos e mostra as linhas: indestrutível, não quebra
     blocos, não dá dano, não pode ser guardada em baú ou fornalha, e some ao ser
     jogada fora ou na morte sem `keepInventory`. O `/claim pa` dá outra (espera de 5 s). A pá de ouro comum deixa de demarcar, e
@@ -221,7 +221,7 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     abrir caminho ou apagar fogueira, o bloco volta 2 ticks depois, no mundo do clique.
   - `save` mantém `dirty` e escreve no log quando um dos arquivos não grava.
   - A linha procura o chão pela colisão do bloco (passa por capim, folha e neve).
-  - Permissão de clan: a resposta do `clans` vale 2 s na proteção (30 s no desenho).
+  - Permissão de clan: a resposta do `clans` vale 30 s na proteção e no desenho.
     Com o estado do plugin ocupado, a ação é recusada (antes, liberada).
   - Com `RUST_LOG=debug`, o log diz por que cada ação foi liberada ou bloqueada.
   - Todas as regras e números: `docs/terrenos-visualizacao.md`, "Todas as regras".
@@ -244,7 +244,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `f036a522f9aa2bc32d25e3475d77332af595a613ec05cdbb44d8ded3333fcd2d`
+  sha256 `75cb5abf50fc9f5ff7166e8440d733cf2f465640623b38bc39c80f035ea6a9bb`
 - `clans-0.10.1-minevates.wasm`
   sha256 `0edc7b1add11018a2c1b5f6ad55b621e2b236b16326d15c9d242bec61f281754`
 - `eventos-minevates.wasm`

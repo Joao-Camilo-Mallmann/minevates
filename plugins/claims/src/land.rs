@@ -55,25 +55,17 @@ pub struct Config {
     /// MINEVATES PATCH: proximity radius in blocks for nearby claim visualization in wilderness (when holding a claim tool or `/claim ver`).
     #[serde(default = "default_view_radius")]
     pub view_radius: i32,
-    /// MINEVATES PATCH: spacing in blocks along claim edges (corners always shown).
-    #[serde(default = "default_outline_step")]
-    pub outline_step: i32,
-    /// MINEVATES PATCH: max particle packets sent per player on each visual refresh cycle.
-    #[serde(default = "default_max_particles")]
-    pub max_particles: usize,
-    /// MINEVATES PATCH: seconds between full-perimeter particle cycles for each player.
-    #[serde(default = "default_refresh_seconds")]
-    pub refresh_seconds: u64,
     /// MINEVATES PATCH: max edge-to-edge distance from current claim for adjacent claims to render.
     #[serde(default = "default_adjacent_margin")]
     pub adjacent_margin: i32,
     /// MINEVATES PATCH: optional client-side center marker blocks (off by default for FPS and zero desync).
     #[serde(default)]
     pub center_markers: bool,
-    /// MINEVATES PATCH: draw borders as client-side stained glass on the ground, without any particles. On by
-    /// default, so a config written before this option shows the lines too.
-    #[serde(default = "default_border_blocks")]
-    pub border_blocks: bool,
+    /// MINEVATES PATCH: the claim lines, glass on the ground that only the player sees. `false` is the emergency
+    /// switch: no line, preview or centre mark is drawn for anybody, and the server is as it was before the lines.
+    /// On by default, so a config written before this option shows them too.
+    #[serde(default = "default_claim_lines")]
+    pub claim_lines: bool,
     /// MINEVATES PATCH: claim lines start switched on for everybody; `/claim ver` switches them off.
     #[serde(default)]
     pub border_always: bool,
@@ -86,20 +78,8 @@ fn default_view_radius() -> i32 {
     16
 }
 
-fn default_outline_step() -> i32 {
-    4
-}
-
-fn default_border_blocks() -> bool {
+fn default_claim_lines() -> bool {
     true
-}
-
-fn default_max_particles() -> usize {
-    100
-}
-
-fn default_refresh_seconds() -> u64 {
-    1
 }
 
 fn default_adjacent_margin() -> i32 {
@@ -131,12 +111,9 @@ impl Default for Config {
             breed_max_total: 80,
             breed_radius: 32.0,
             view_radius: default_view_radius(), // MINEVATES PATCH: from here on, the options of the claim lines and shovel
-            outline_step: default_outline_step(),
-            max_particles: default_max_particles(),
-            refresh_seconds: default_refresh_seconds(),
             adjacent_margin: default_adjacent_margin(),
             center_markers: false,
-            border_blocks: default_border_blocks(),
+            claim_lines: default_claim_lines(),
             border_always: false,
             pacifico_faixa: 16,
         }
@@ -153,11 +130,8 @@ impl Config {
         self.min_area = self.min_area.clamp(1, 10_000);
         self.claim_radius = self.claim_radius.clamp(1, 100);
         self.breed_radius = self.breed_radius.clamp(4.0, 64.0);
-        // MINEVATES PATCH: clamp proximity radius, outline spacing, particle budget, refresh interval and adjacency margin.
+        // MINEVATES PATCH: clamp proximity radius and adjacency margin.
         self.view_radius = self.view_radius.clamp(8, 48);
-        self.outline_step = self.outline_step.clamp(1, 10);
-        self.max_particles = self.max_particles.clamp(20, 200);
-        self.refresh_seconds = self.refresh_seconds.clamp(1, 4);
         self.adjacent_margin = self.adjacent_margin.clamp(1, 48);
         self.pacifico_faixa = self.pacifico_faixa.clamp(0, 64);
         self.claim_tool = short(&self.claim_tool).to_lowercase();
@@ -820,6 +794,9 @@ pub fn preview_code(dim: &str, rect: (i32, i32, i32, i32)) -> String {
 }
 
 /// MINEVATES PATCH: how far below the eyes of a player Pumpkin puts an item they throw (`Player::drop_item`).
+/// COPIED FROM PUMPKIN, like the 0.04 and the 0.98 of `thrown_from`: if an update of Pumpkin changes the physics of
+/// items, the shovel dragged out of the inventory is no longer recognised and just stays on the ground (nobody's
+/// item is ever removed in its place). `tests/bots/claims-pa-arrasto.sh` is the alarm: it fails then.
 pub const HAND_BELOW_EYE: f64 = 0.3;
 
 /// MINEVATES PATCH: whether an item flying at `pos` with `speed` left `hand` one or two ticks ago. Each tick Pumpkin pulls
@@ -1189,41 +1166,6 @@ pub fn drawing_order(current: Option<usize>, pinned: &[usize], radar: &[usize]) 
     out
 }
 
-/// MINEVATES PATCH: scale outline spacing when many claims are visible to keep borders readable without lag.
-pub fn adaptive_step(base_step: i32, visible_claims: usize) -> i32 {
-    let base = base_step.clamp(1, 10);
-    if visible_claims >= 5 {
-        (base + 2).clamp(1, 10)
-    } else {
-        base
-    }
-}
-
-/// MINEVATES PATCH: allocate particle budget fairly across remaining visible claims so later claims are not starved.
-pub fn claim_budget_share(remaining_budget: usize, remaining_claims: usize) -> usize {
-    if remaining_claims == 0 || remaining_budget == 0 {
-        return 0;
-    }
-    if remaining_claims == 1 {
-        return remaining_budget;
-    }
-    (remaining_budget / remaining_claims).max(4).min(remaining_budget)
-}
-
-/// MINEVATES PATCH: take one deterministic world-coordinate slice of perimeter points for smooth emission without walking flicker.
-pub fn slice_points(pts: &[(i32, i32, bool)], step: i32, slice: usize, total_slices: usize) -> Vec<(i32, i32, bool)> {
-    if total_slices <= 1 {
-        return pts.to_vec();
-    }
-    let step = step.max(1);
-    let n = total_slices as i32;
-    let target = (slice % total_slices) as i32;
-    pts.iter()
-        .copied()
-        .filter(|&(bx, bz, _)| (bx.div_euclid(step) + bz.div_euclid(step)).rem_euclid(n) == target)
-        .collect()
-}
-
 /// MINEVATES PATCH: a peaceful clan (issue #103): its tag and its members' player keys.
 #[derive(Clone, Debug, Default)]
 pub struct Pacifico {
@@ -1506,53 +1448,29 @@ mod tests {
     }
 
     #[test]
-    fn visual_config_and_budget_helpers() {
+    fn visual_config() {
         let default_cfg = Config::default();
         assert_eq!(default_cfg.view_radius, 16);
 
         let partial: Config = toml::from_str("view-radius = 32\n").unwrap();
         assert_eq!(partial.view_radius, 32);
-        assert_eq!(partial.max_particles, 100);
-        assert_eq!(partial.refresh_seconds, 1);
         assert_eq!(partial.adjacent_margin, 4);
         assert!(!partial.center_markers);
-        assert!(partial.border_blocks && !partial.border_always);
-        assert!(!toml::from_str::<Config>("border-blocks = false\n").unwrap().border_blocks);
+        assert!(partial.claim_lines && !partial.border_always);
+        assert!(!toml::from_str::<Config>("claim-lines = false\n").unwrap().claim_lines);
 
-        let clamped = Config { view_radius: 4, max_particles: 5, refresh_seconds: 99, adjacent_margin: 99, ..Config::default() }.cleaned();
+        // The options of the particles are gone: an old config that still has them loads all the same
+        assert_eq!(toml::from_str::<Config>("max-particles = 100\noutline-step = 4\nrefresh-seconds = 1\n").unwrap().view_radius, 16);
+        let clamped = Config { view_radius: 4, adjacent_margin: 99, ..Config::default() }.cleaned();
         assert_eq!(clamped.view_radius, 8);
-        assert_eq!(clamped.max_particles, 20);
-        assert_eq!(clamped.refresh_seconds, 4);
         assert_eq!(clamped.adjacent_margin, 48);
-        let clamped_high = Config { view_radius: 96, max_particles: 999, refresh_seconds: 0, adjacent_margin: 0, ..Config::default() }.cleaned();
+        let clamped_high = Config { view_radius: 96, adjacent_margin: 0, ..Config::default() }.cleaned();
         assert_eq!(clamped_high.view_radius, 48);
-        assert_eq!(clamped_high.max_particles, 200);
-        assert_eq!(clamped_high.refresh_seconds, 1);
         assert_eq!(clamped_high.adjacent_margin, 1);
-
-        assert_eq!(adaptive_step(4, 1), 4);
-        assert_eq!(adaptive_step(4, 4), 4);
-        assert_eq!(adaptive_step(4, 5), 6);
-        assert_eq!(adaptive_step(4, 6), 6);
-        assert_eq!(adaptive_step(9, 6), 10);
-
-        // 100 packets across 12 claims: floor is 4 (1 packet/corner), none are starved, last gets remaining
-        assert_eq!(claim_budget_share(0, 12), 0);
-        assert_eq!(claim_budget_share(100, 0), 0);
-        assert_eq!(claim_budget_share(37, 1), 37);
-        let mut budget = 100;
-        let mut shares = Vec::new();
-        for i in 0..12 {
-            let s = claim_budget_share(budget, 12 - i);
-            shares.push(s);
-            budget -= s;
-        }
-        assert_eq!(budget, 0);
-        assert!(shares.iter().all(|&s| s >= 4));
     }
 
     #[test]
-    fn adjacent_visible_claims_and_slicing() {
+    fn adjacent_visible_claims() {
         let cfg = Config::default().cleaned();
         let mut b = Book::default();
         // Current claim (id 1): 0..19, 0..19
@@ -1581,17 +1499,6 @@ mod tests {
         // Standing in wilderness: only claims within 16 blocks (excludes Dan at x=40..59, dist=30)
         let wild: Vec<u64> = b.visible_claims(OW, 10, -5, 16, 4, 4).into_iter().map(|c| c.id).collect();
         assert_eq!(wild, vec![1, 2, 3]);
-
-        // slice_points partitions all points cleanly by world coordinates (independent of Vec prefix)
-        let pts = vec![(0, 0, true), (4, 0, false), (8, 0, false), (12, 0, true), (12, 4, false)];
-        let s0 = slice_points(&pts, 4, 0, 2);
-        let s1 = slice_points(&pts, 4, 1, 2);
-        assert_eq!(s0.len() + s1.len(), pts.len());
-        assert_eq!(s0, vec![(0, 0, true), (8, 0, false), (12, 4, false)]);
-        assert_eq!(s1, vec![(4, 0, false), (12, 0, true)]);
-        // Removing first point does not shift remaining points' slice assignment
-        let s1_shifted = slice_points(&pts[1..], 4, 1, 2);
-        assert_eq!(s1_shifted, s1);
 
         // Regression: removing middle claim reindexes cleanly without stale index / panic
         assert!(b.remove(2).is_some());

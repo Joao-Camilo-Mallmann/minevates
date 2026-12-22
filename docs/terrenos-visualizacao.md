@@ -31,7 +31,7 @@ Cada tipo de terreno tem um **desenho de linha** próprio, para dar para reconhe
 
 Nas falhas aparece o chão de verdade, que pode ser quebrado por quem tem permissão.
 
-Com `border-blocks = false` voltam as bordas de partículas, com formatos diferentes por relação.
+Não há mais partículas. Com `claim-lines = false` (a chave de emergência da administração) nenhuma linha aparece.
 
 - **Membros do mesmo clã:** terrenos de colegas do mesmo clã já aparecem automaticamente na categoria de clã (visualmente diferenciados e identificados na barra de ação). A permissão de construir ou abrir baús continua dependendo do `/claim amigo cla`.
 - **Debaixo da terra:** a linha fica na superfície, então a mais de 8 blocos de profundidade ela não aparece; a barra de ação continua dizendo de quem é o terreno.
@@ -108,7 +108,7 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 - O que está na mão secundária conta igual ao da principal: balde, enxada, machado, isqueiro e outros itens que mudam o mundo são recusados no terreno dos outros. Enxada, machado e pá não atrapalham abrir um baú ou uma porta que a pessoa já pode usar, porque não mudam esses blocos (menos machado em cobre e pá em fogueira).
 - Balde também é recusado em blocos encostados na divisa de um terreno onde a pessoa não pode construir, porque o líquido cai no bloco ao lado.
-- Entrar ou sair do clã muda a permissão em até 2 segundos. O desenho da linha e a barra podem levar até 30 segundos.
+- Entrar ou sair do clã muda a permissão, o desenho da linha e a barra em até 30 segundos.
 - Se o plugin estiver ocupado no momento da ação, ela é recusada. Antes, era liberada.
 
 ### Para a administração
@@ -120,8 +120,8 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 ### Problemas conhecidos
 
 - Fechar o inventário cheio com a pá no cursor derruba a pá no chão: o Pumpkin não avisa o plugin nesse caso. Arrastada para fora por alguém rastejando, ela pode bater no chão antes de ser reconhecida e ficar ali.
-- Se alguém trocar um bloco embaixo da linha, pode ficar um buraco nela até a pessoa entrar de novo, se teleportar ou clicar ali. Só muda o desenho: a proteção continua.
-- Se o bloco real mudar por outro meio, como pistão ou comando, o vidro da linha pode continuar no lugar por até 25 segundos, só para quem está vendo.
+- Se um pistão ou comando trocar um bloco embaixo da linha por outro da mesma altura, pode ficar um buraco nela até a pessoa entrar de novo, se teleportar ou clicar ali. Só muda o desenho: a proteção continua.
+- Se a altura do chão mudar por pistão, água, explosão ou comando, a linha se acerta sozinha em segundos (até uns 20 com 100 jogadores com a linha ligada).
 - Num Pumpkin sem o patch 0066, a proteção contra explosões e pistões olha os terrenos de todos os mundos, porque o evento não diz em qual aconteceu. Com o patch, só conta o mundo do evento (issue #89).
 
 ---
@@ -129,12 +129,9 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 ## Configurações para a administração (`server/plugins/data/claims/config.toml`)
 
 - `view-radius = 16` — raio em blocos para exibição de terrenos próximos em área livre ao segurar a pá ou com `/claim ver` (de cada vizinho e da prévia, só aparece o pedaço a até 32 blocos do jogador).
-- `outline-step = 4` — só com `border-blocks = false`: distância base em blocos entre cada partícula na borda (escala automaticamente quando há muitos terrenos).
 - `claim-tool = "golden_shovel"` — item antigo de marcar. Clicar no chão com ele só mostra o aviso que ensina o `/claim pa`.
-- `max-particles = 100` — só com `border-blocks = false`: orçamento máximo de pacotes de partículas por jogador por ciclo completo.
-- `refresh-seconds = 1` — só com `border-blocks = false`: duração em segundos (1 a 4) de um ciclo completo de partículas, fatiado a cada 0,5 s.
 - `adjacent-margin = 4` — distância máxima (em blocos) a partir das bordas do terreno atual para exibir vizinhos adjacentes.
-- `border-blocks = true` — linha de vidro no chão, sem partículas. É o padrão, mesmo num `config.toml` antigo, sem esta opção. **Se as linhas pesarem ou confundirem:** ponha `false` e use `/claims reload`. As bordas voltam a ser de partículas na hora, sem reiniciar.
+- `claim-lines = true` — as linhas de vidro no chão. É o padrão, mesmo num `config.toml` antigo, sem esta opção. **É a chave de emergência: se as linhas pesarem no servidor,** ponha `false` e use `/claims reload`. Todas as linhas, prévias e marcadores somem na hora, sem reiniciar, e o servidor fica como era antes delas. A proteção dos terrenos, a pá e os comandos continuam; o `/claim ver` avisa que as linhas estão desligadas.
 - `border-always = false` — com `true`, as linhas já começam ligadas para todo mundo; `/claim ver` desliga.
 - `center-markers = false` — marcador visual opcional no centro de cada terreno (desligado por padrão para preservar FPS e evitar desync/confusão no meio da base).
 
@@ -144,4 +141,4 @@ Os números entre parênteses com nome de opção podem ser mudados no `config.t
 
 - **Adjacência curta (`adjacent-margin = 4`):** em regiões com muitos terrenos próximos, exibir apenas o terreno atual e os vizinhos a até 4 blocos evita poluição visual e concentra o desenho onde realmente importa (não invadir a divisa do vizinho).
 - **Marcador central opcional (`center-markers = false`):** mantém o foco 100% nas extremidades (*outlined*), evita chamadas extras de `get_top_block_y`/`get_block` e pacotes `send_block_change` no tick, e impede que jogadores confundam blocos falsos (como diamante/ouro) com minérios reais no meio da base — mas preserva a opção no `config.toml` caso a administração queira reativar.
-- **No modo de partículas (`border-blocks = false`), parede *outlined* de 3 blocos (`Y-1`, `Y`, `Y+1`) + emissão *smooth*:** acompanha a camada do jogador com 1 pacote por ponto (`count = 3`) e envia em fatias a cada 0,5 s (`refresh-seconds = 1`), eliminando rajadas de rede e o pisca-pisca sem precisar consultar a superfície do mundo.
+- **Sem partículas:** elas foram a primeira versão das bordas e saíram. O jogo do jogador não guarda partículas, então o servidor tinha de mandar tudo de novo a cada meio segundo, para cada jogador. O vidro é mandado uma vez e fica na tela.
