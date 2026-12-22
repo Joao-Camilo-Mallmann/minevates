@@ -82,7 +82,9 @@ prazo=$(grep -c 'prazo de evento estourado' medida.log)
 pior=$(echo "$res" | sed -n 's/.*pior_ms=\([0-9.]*\).*/\1/p')
 
 confere "o plugin mediu o desenho" nao grep -q sem_medida <<< "$res"
-confere "todos os bots estao com a linha" grep -q "com_linha=$BOTS " <<< "$res"
+# Com MEXE=1, o bot que cria terreno tambem ve a linha do dele por 20 s
+linhas=$(echo "$res" | sed -n 's/.*com_linha=\([0-9]*\).*/\1/p')
+confere "todos os bots estao com a linha" [ "${linhas:-0}" -ge "$BOTS" ]
 confere "o pior desenho ficou abaixo de $LIMITE_MS ms" awk -v p="${pior:-999}" -v l="$LIMITE_MS" 'BEGIN{exit !(p < l)}'
 confere "nenhum prazo de evento estourado" [ "$prazo" -eq 0 ]
 echo "RESULTADO bots=$BOTS lado=$LADO segundos=$SEGUNDOS $res tps=$tps prazo_estourado=$prazo"

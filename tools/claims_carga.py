@@ -60,15 +60,16 @@ def main():
     estilos = [("#E24B4A", "-", "o"), ("#1D9E75", "--", "s"), ("#378ADD", ":", "^")]
     fig, eixos = plt.subplots(1, 3, figsize=(13, 4.2), dpi=140)
     for eixo, campo in zip(eixos, ["media_ms", "pior_ms", "colunas_por_s"]):
-        for (rotulo, r), (cor, traco, marca) in zip(series.items(), estilos):
+        for ordem, ((rotulo, r), (cor, traco, marca)) in enumerate(zip(series.items(), estilos)):
             xs = [b for b in bots if b in r]
             eixo.plot(xs, [r[b][campo] for b in xs], color=cor, linestyle=traco, marker=marca, linewidth=2, markersize=7, label=rotulo)
             for b in xs:
-                eixo.annotate(numero(r[b][campo]), (b, r[b][campo]), textcoords="offset points", xytext=(0, 7), ha="center", fontsize=8, color=cor)
+                eixo.annotate(numero(r[b][campo]), (b, r[b][campo]), textcoords="offset points", xytext=(0, 7) if ordem == 0 else (0, -15), ha="center", fontsize=8, color=cor)
         eixo.set_title(NOMES[campo][0].upper() + NOMES[campo][1:], fontsize=11, loc="left")
         eixo.set_xlabel("Jogadores com a linha ligada")
         eixo.set_xticks(bots)
-        eixo.set_ylim(bottom=0)
+        topo = eixo.get_ylim()[1]
+        eixo.set_ylim(-0.09 * topo, topo)
         eixo.grid(axis="y", color="#e7e7e7", linewidth=1)
         eixo.spines[["top", "right"]].set_visible(False)
     eixos[0].legend(frameon=False)
