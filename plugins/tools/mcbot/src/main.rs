@@ -774,7 +774,24 @@ fn main() {
                     let map = r.varint().unwrap_or(-1);
                     let _scale_locked = r.take(2);
                     let icons = if r.take(1).is_some_and(|b| b[0] != 0) { r.varint().unwrap_or(0) } else { 0 };
-                    if icons > 0 {
+                    let mut parsed_icons = true;
+                    let mut icon_coords = Vec::new();
+                    for _ in 0..icons.max(0) {
+                        let Some(kind) = r.varint() else {
+                            parsed_icons = false;
+                            break;
+                        };
+                        let Some(bytes) = r.take(4) else {
+                            parsed_icons = false;
+                            break;
+                        };
+                        if bytes[3] != 0 {
+                            parsed_icons = false;
+                            break;
+                        }
+                        icon_coords.push(format!("{kind}:{},{}", bytes[0] as i8, bytes[1] as i8));
+                    }
+                    if !parsed_icons {
                         println!("MAP {map} icons={icons} (patch not read)");
                     } else {
                         let cols = r.take(1).map_or(0, |b| b[0]);
@@ -784,7 +801,11 @@ fn main() {
                         // A cheap fingerprint of the picture: the sum of its colour bytes and how many are not empty
                         let sum: u64 = data.iter().map(|b| u64::from(*b)).sum();
                         let filled = data.iter().filter(|b| **b >= 4).count();
-                        println!("MAP {map} {cols}x{rows}+{x}+{z} bytes={len} filled={filled} sum={sum}");
+                        if icons > 0 {
+                            println!("MAP {map} icons={icons} {cols}x{rows}+{x}+{z} bytes={len} filled={filled} sum={sum} list=[{}]", icon_coords.join(";"));
+                        } else {
+                            println!("MAP {map} {cols}x{rows}+{x}+{z} bytes={len} filled={filled} sum={sum}");
+                        }
                     }
                 }
             }
