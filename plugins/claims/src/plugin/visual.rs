@@ -11,7 +11,7 @@ use pumpkin_plugin_api::Server;
 use crate::land::{self, Claim, Ground, Problem};
 
 use super::tool::holding_exclusive_shovel;
-use super::{CLAN_SHOWN_SECS, Session, State, clan_tag, free, key, save, short_problem, tr, try_lock};
+use super::{ClanFor, Session, State, clan_tag, free, key, save, short_problem, tr, try_lock};
 
 /// MINEVATES PATCH: how far the line of a neighbor, of a pinned claim and of a preview is drawn.
 const NEAR_DIST: i32 = 32;
@@ -33,11 +33,11 @@ fn inspect_claim_fields(
     clan_level: u8,
     public_level: u8,
 ) -> (Relation, Option<String>, bool) {
-    let owner_tag = clan_tag(st, owner, CLAN_SHOWN_SECS);
+    let owner_tag = clan_tag(st, owner, ClanFor::Show);
     if owner == k {
         return (Relation::Mine, owner_tag, true);
     }
-    let same = owner_tag.is_some() && owner_tag == clan_tag(st, k, CLAN_SHOWN_SECS);
+    let same = owner_tag.is_some() && owner_tag == clan_tag(st, k, ClanFor::Show);
     if same {
         return (Relation::Clan, owner_tag, direct_level > 0 || clan_level > 0 || public_level > 0);
     }

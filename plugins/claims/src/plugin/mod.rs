@@ -126,8 +126,8 @@ pub(super) struct State {
     pub(super) border_black: u16,
     /// MINEVATES PATCH: short-lived cache of `get_top_block_y` per `dim -> (x, z)` when `center_markers = true`.
     pub(super) top_y_cache: HashMap<String, HashMap<(i32, i32), (i32, u64)>>,
-    /// Player key to (clan tag, asked at this second), from the Clans plugin.
-    pub(super) clans: HashMap<String, (Option<String>, u64)>,
+    /// Player key to (clan tag, asked at this second, asked for the permission to build), from the Clans plugin.
+    pub(super) clans: HashMap<String, (Option<String>, u64, bool)>,
     /// MINEVATES PATCH: peaceful clans (issue #103), asked of the Clans plugin every 10 s.
     pub(super) pacificos: Vec<land::Pacifico>,
     /// Player key to the peaceful clan whose land they stand on (for the warning on entering).
@@ -248,29 +248,39 @@ pub(super) fn describe(th: bool, cl: &Claim) -> String {
     )
 }
 
-/// MINEVATES PATCH: how old a clan answer may be, in seconds, for the drawing and for the permission to build. Both
-/// are 30 s, as on `main`: every question is a call to the `clans` plugin made while this one holds its lock, so who
-/// just joined (or left) a clan may be refused (or let in) for up to 30 s.
-pub(super) const CLAN_SHOWN_SECS: u64 = 30;
-pub(super) const CLAN_TRUST_SECS: u64 = 30;
+/// MINEVATES PATCH: how old a clan answer may be, in seconds. 30 s, as on `main`: every question is a call to the `clans`
+/// plugin made while this one holds its lock.
+const CLAN_SECS: u64 = 30;
 
-/// MINEVATES PATCH: clan tag of a player, asked to the Clans plugin unless the last answer is newer than `max_age`.
-pub(super) fn clan_tag(st: &mut State, k: &str, max_age: u64) -> Option<String> {
+/// What a clan answer is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ClanFor {
+    /// The drawing and the action bar.
+    Show,
+    /// The permission to build.
+    Build,
+}
+
+/// MINEVATES PATCH: clan tag of a player, asked to the Clans plugin at most every [`CLAN_SECS`] for each use. An answer
+/// asked for the drawing does not decide the permission: the bar asks as soon as somebody steps on a claim, and who
+/// joined the clan standing there was refused for up to 30 s, which did not happen on `main`.
+pub(super) fn clan_tag(st: &mut State, k: &str, for_: ClanFor) -> Option<String> {
     let now = c::now_secs();
-    if let Some((t, at)) = st.clans.get(k)
-        && now < at + max_age
+    if let Some((t, at, build)) = st.clans.get(k)
+        && now < at + CLAN_SECS
+        && (*build || for_ == ClanFor::Show)
     {
         return t.clone();
     }
     let t = c::ipc("clans", &serde_json::json!({ "kind": "clan", "player": k })).and_then(|v| v.get("tag")?.as_str().map(str::to_owned));
-    st.clans.insert(k.to_owned(), (t.clone(), now));
+    st.clans.insert(k.to_owned(), (t.clone(), now, for_ == ClanFor::Build));
     t
 }
 
-/// Both players are in the same clan.
-pub(super) fn same_clan(st: &mut State, a: &str, b: &str, max_age: u64) -> bool {
-    let ta = clan_tag(st, a, max_age);
-    ta.is_some() && ta == clan_tag(st, b, max_age)
+/// Both players are in the same clan, for the permission to build.
+pub(super) fn same_clan(st: &mut State, a: &str, b: &str) -> bool {
+    let ta = clan_tag(st, a, ClanFor::Build);
+    ta.is_some() && ta == clan_tag(st, b, ClanFor::Build)
 }
 
 pub(super) fn is_admin(sender: &CommandSender) -> bool {
@@ -371,7 +381,7 @@ impl Plugin for Claims {
             Some(cl) => {
                 let allowed = st.ignoring.contains(&player)
                     || cl.level_of(&player, &text("name").to_lowercase()) >= need
-                    || (!player.is_empty() && cl.trust.get(land::CLAN).copied().unwrap_or(0) >= need && same_clan(st, &player, &cl.owner, CLAN_TRUST_SECS));
+                    || (!player.is_empty() && cl.trust.get(land::CLAN).copied().unwrap_or(0) >= need && same_clan(st, &player, &cl.owner));
                 serde_json::json!({ "ok": true, "allowed": allowed, "owner": cl.owner_name })
             }
         };

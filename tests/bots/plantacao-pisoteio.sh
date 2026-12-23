@@ -4,6 +4,7 @@
 # de 3 blocos sempre pisoteia.
 source "$(dirname "$0")/lib.sh"
 servidor claims clans
+c "gamerule random_tick_speed 0"  # terra arada sem agua seca sozinha e vira terra, sem ninguem pisar
 Q=""; for i in $(seq 1 30); do Q="$Q; move 0 -0.1 0 0"; done; Q="$Q; move 0 0 0"
 bot Dono "wait 5; cmd claim criar; wait 40; quit"
 bot Zeca "wait 20$Q; wait 10$Q; wait 5; quit"

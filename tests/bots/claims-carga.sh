@@ -14,6 +14,9 @@
 #
 # LADO=60 VAO=2 faz uma vila: terrenos colados (VAO blocos entre eles), em que cada um ve tambem os vizinhos.
 # MEXE=1 poe mais um bot, longe dos outros e sem linha, criando e apagando um terreno sem parar.
+# TODOS=1 liga os 13 plugins do servidor, que dividem a mesma trava, e cada bot faz o cadastro ao entrar.
+# prazo_estourado conta so a medida; prazo_na_entrada, o que veio antes dela. O servidor escreve no
+# maximo 20 avisos desses por hora: se eles acabaram, a contagem nao vale e o teste falha.
 #
 # A ultima linha, "RESULTADO ...", traz os numeros: tools/claims_carga.py junta varias numa tabela.
 # Cada terreno e de um jogador diferente: e o pior caso, porque a altura do chao guardada pelo
@@ -22,11 +25,24 @@
 # As medidas do PR #121 foram feitas com 10, 20, 50 e 100 bots. 100 jogadores com a linha ligada ao
 # mesmo tempo e bem mais do que o Minevates recebe hoje: e o teto do teste de proposito, para a
 # folga aparecer nos numeros.
-BOTS=${BOTS:-10}; LADO=${LADO:-200}; SEGUNDOS=${SEGUNDOS:-60}; ESPERA=${ESPERA_MUNDO:-60}; ANDAM=${ANDAM:-4}; VAO=${VAO:-8}; MEXE=${MEXE:-0}
+BOTS=${BOTS:-10}; LADO=${LADO:-200}; SEGUNDOS=${SEGUNDOS:-60}; ESPERA=${ESPERA_MUNDO:-60}; ANDAM=${ANDAM:-4}; VAO=${VAO:-8}; MEXE=${MEXE:-0}; TODOS=${TODOS:-0}
 LIMITE_MS=${LIMITE_MS:-50}
 export RUST_LOG=debug
 source "$(dirname "$0")/lib.sh"
-servidor claims
+entrada="wait 14"
+if [ "$TODOS" = 1 ]; then
+  # Todos os bots saem do mesmo IP, e o login aceita 3 contas por IP: aqui, sem limite
+  if [ -z "${DADOS:-}" ]; then
+    DADOS=$(mktemp -d) && mkdir "$DADOS/login"
+    sed 's/^max-accounts-per-ip = .*/max-accounts-per-ip = 0/' "$RAIZ/server/plugins/data/login/config.toml" > "$DADOS/login/config.toml"
+  fi
+  SENHA="bot${RANDOM}x${RANDOM}"  # so para esta rodada
+  entrada="wait 4; cmd register $SENHA $SENHA; wait 10"
+  servidor basics blocklog claims clans eventos graves login oldpvp perms regions rewards scripts skins
+  confere "os 13 plugins carregam" test "$(grep -c "Loaded [a-z]* (0" server.log)" -eq 13
+else
+  servidor claims
+fi
 
 # Um pedaco de pedra no ar, na divisa norte de cada terreno, antes de ele existir: em cima do mar nao ha
 # linha (a agua nao e trocada por vidro), e o bot desse terreno ficaria fora da conta de quem tem linha.
@@ -41,7 +57,7 @@ ida=$(for _ in 1 2 3 4 5 6; do printf '; move 4 0 0; wait 1'; done); volta=${ida
 anda=$(for _ in $(seq $(( (BOTS * 2 + ESPERA + SEGUNDOS + 120) / 12 + 1 ))); do printf '%s' "$ida$volta"; done)
 for i in $(seq 0 $((BOTS - 1))); do
   x=$((1000 + (i % COLS) * PASSO)); z=$((1000 + (i / COLS) * PASSO))
-  roteiro="wait 14; cmd claim criar $LADO; wait 3; cmd claim ver"
+  roteiro="$entrada; cmd claim criar $LADO; wait 3; cmd claim ver"
   if [ "$ANDAM" -gt 0 ] && [ $((i % ANDAM)) -eq 0 ]; then roteiro="$roteiro; wait 0.$(( (i / ANDAM * 3) % 10 ))$anda; quit"; else roteiro="$roteiro; wait $((ESPERA + SEGUNDOS + 600)); quit"; fi
   bot "Carga$i" "$roteiro"
   printf 'gamemode creative Carga%s\ntp Carga%s %s.5 200 %s.5\nadjustclaimblocks Carga%s 1000000\n' "$i" "$i" "$x" "$z" "$i" >&3
@@ -51,12 +67,13 @@ done
 for i in $(seq "$BOTS" $((BOTS + 5))); do sleep 1.5; pedras "$i"; done
 
 if [ "$MEXE" = 1 ]; then
-  bot Mexe "wait 8$(for _ in $(seq $(( (ESPERA + SEGUNDOS) / 4 + 20 ))); do printf '; cmd claim criar 11; wait 2; cmd claim apagar; wait 1; cmd claim apagar confirmar; wait 1'; done); quit"
+  bot Mexe "$entrada$(for _ in $(seq $(( (ESPERA + SEGUNDOS) / 4 + 20 ))); do printf '; cmd claim criar 11; wait 2; cmd claim apagar; wait 1; cmd claim apagar confirmar; wait 1'; done); quit"
   printf 'gamemode creative Mexe\ntp Mexe 0.5 200 0.5\n' >&3
 fi
 
 # Todos com terreno e com a linha pedida, depois o mundo carrega
 for _ in $(seq 120); do [ "$(cat "$W"/Carga*.log | grep -c 'Terreno criado')" -ge "$BOTS" ] && break; sleep 1; done
+[ "$TODOS" = 1 ] && confere "os $BOTS bots fizeram o cadastro" [ "$(grep -l 'Cadastro feito' "$W"/Carga*.log | wc -l)" -ge "$BOTS" ]
 confere "os $BOTS bots criaram o terreno" [ "$(cat "$W"/Carga*.log | grep -c 'Terreno criado')" -ge "$BOTS" ]
 sleep "$ESPERA"
 ini=$(wc -l < server.log)
@@ -79,6 +96,7 @@ tps=$(awk -v n="$(grep -c 'linhas em 10 s' medida.log)" '
         for (i = de + 1; i <= k; i++) { d = t[i] - t[i - 1]; if (d < 0) d += 86400; soma += d }
         if (soma > 0) printf "%.1f", 200 * (k - de) / soma; else printf "?" }' server.log)
 prazo=$(grep -c 'prazo de evento estourado' medida.log)
+prazo_antes=$(head -n "$ini" server.log | grep -c 'prazo de evento estourado')
 pior=$(echo "$res" | sed -n 's/.*pior_ms=\([0-9.]*\).*/\1/p')
 
 confere "o plugin mediu o desenho" nao grep -q sem_medida <<< "$res"
@@ -86,6 +104,7 @@ confere "o plugin mediu o desenho" nao grep -q sem_medida <<< "$res"
 linhas=$(echo "$res" | sed -n 's/.*com_linha=\([0-9]*\).*/\1/p')
 confere "todos os bots estao com a linha" [ "${linhas:-0}" -ge "$BOTS" ]
 confere "o pior desenho ficou abaixo de $LIMITE_MS ms" awk -v p="${pior:-999}" -v l="$LIMITE_MS" 'BEGIN{exit !(p < l)}'
+confere "o servidor ainda escrevia os avisos de prazo" nao grep -q 'prazo de evento: mais avisos' server.log
 confere "nenhum prazo de evento estourado" [ "$prazo" -eq 0 ]
-echo "RESULTADO bots=$BOTS lado=$LADO segundos=$SEGUNDOS $res tps=$tps prazo_estourado=$prazo"
+echo "RESULTADO bots=$BOTS lado=$LADO segundos=$SEGUNDOS $res tps=$tps prazo_estourado=$prazo prazo_na_entrada=$prazo_antes"
 fim
