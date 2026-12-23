@@ -10,7 +10,7 @@ use crate::land::{self, Claim};
 
 use super::tool::{claim_shovel, has_exclusive_shovel, holding_exclusive_shovel};
 use super::visual::{clear_center_marks, show};
-use super::{ADMIN_VERBS, NS, PREFIX, Pending, State, VERSION, describe, free, is_admin, key, load, problem, tr, try_lock};
+use super::{ADMIN_VERBS, NS, PREFIX, Pending, State, VERSION, describe, free, is_admin, key, load, problem, regions_allow, tr, try_lock};
 
 fn valid_target(name: &str) -> bool {
     name == land::PUBLIC || name == land::CLAN || ((1..=32).contains(&name.len()) && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.'))
@@ -46,7 +46,7 @@ pub(super) fn rich(text: &str) -> TextComponent {
 fn create(st: &mut State, p: &Player, k: &str, dim: &str, a: (i32, i32), b: (i32, i32)) -> Vec<String> {
     let th = st.cfg.thai();
     let left = free(st, k);
-    match st.book.create(&st.cfg, k, &p.get_name(), dim, a, b, left, c::now_secs()) {
+    match regions_allow(k, dim, a, b).and_then(|()| st.book.create(&st.cfg, k, &p.get_name(), dim, a, b, left, c::now_secs())) {
         Ok(id) => {
             st.dirty = true;
             st.ledgers.entry(k.to_owned()).or_default().name = p.get_name();
@@ -259,7 +259,11 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                 session.last_max_at = now;
                 session.pending = None;
                 let me = p.get_name();
-                let res = st.book.max_square_radius(&st.cfg, k, dim, *x, *z, left);
+                // No preview of a claim that would be refused for touching the spawn or the arena
+                let res = st.book.max_square_radius(&st.cfg, k, dim, *x, *z, left).and_then(|ms| {
+                    let (a, b) = land::square_around(*x, *z, ms.side);
+                    regions_allow(k, dim, a, b).map(|()| ms)
+                });
                 // Light up whoever is in the way, and up to 3 claims in all
                 let mut near: Vec<Claim> = st.book.nearby(dim, *x, *z, st.cfg.view_radius).into_iter().take(3).cloned().collect();
                 let blocker = res.as_ref().ok().and_then(|ms| ms.blocking_claim).and_then(|id| st.book.claims.iter().find(|cl| cl.id == id)).cloned();
@@ -297,6 +301,10 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
                     Err(land::Problem::TooNarrow(_) | land::Problem::TooSmall(_)) => {
                         land::max_blocked_text("seu saldo nao chega ao tamanho minimo", "jogue mais um pouco: voce ganha blocos por tempo online")
                     }
+                    Err(land::Problem::Protected(id)) => land::max_blocked_text(
+                        &format!("o maior que voce pode fazer encosta em uma area protegida do servidor ({id})"),
+                        "afaste-se ou crie um menor com &b/claim criar <tamanho>",
+                    ),
                     Err(land::Problem::TooMany(n)) => {
                         land::max_blocked_text(&format!("voce ja tem o limite de {n} terrenos"), "apague um com &b/claim apagar &fou aumente um que ja tem")
                     }

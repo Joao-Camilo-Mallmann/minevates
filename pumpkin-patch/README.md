@@ -332,6 +332,16 @@ segurou a trava por mais que o tempo de calcular a senha do registro (cerca de 2
 mesmo com o blocklog acima de 16 MB, gravando pela fila. Testes de unidade em `espelho.rs`
 (cópia nos dois sentidos, fila em ordem, caminho para fora da pasta recusado).
 
+0079 (issue #146) a cama que explode no Nether e no End some também para o cliente. O Pumpkin
+apagava as duas metades sem avisar ninguém (só `SKIP_DROPS`, sem `NOTIFY_ALL`): o pé ainda chegava
+ao cliente, porque apagar a cabeça quebra o pé por `on_state_replaced` com `NOTIFY_ALL`, mas a cabeça
+ficava como bloco fantasma, que não quebra, troca de lugar com o bloco que o jogador coloca e
+expulsa por voar quem pisa nela. Agora as duas metades saem com `NOTIFY_ALL`, como o
+`removeBlock` do jogo oficial. Teste com bots `tests/bots/cama-explode.sh`: o bot clica numa
+cama no Nether e confere que recebeu o ar nas duas posições (o `mcbot` agora imprime também os
+blocos do pacote de vários blocos de uma seção, que é como o Pumpkin manda mudanças do mesmo
+tick); sem o 0079, a cabeça não chega.
+
 0078 (issue #95) os arquivos de POI (portais, camas e postos de trabalho dos aldeões) são gravados
 por uma thread própria, `poi-escrita`, e não mais pelo tick. O 0012 gravava esses arquivos no tick
 a cada salvamento automático; quando o disco do host para (o backup da hospedagem, de 4 em 4
@@ -441,3 +451,65 @@ RSS ainda subia no fim. Num teste curto o mimalloc não segurou menos que o glib
 mostra (crescer por 2 dias) só se confirma lá. Se o mimalloc segurar mais memória no painel,
 o arquivo `malloc-system` volta ao glibc já com as arenas limitadas. Teste de fumaça (`tests/bots/fumaca.sh`, os 12 plugins) passa
 com os dois alocadores no Mac.
+
+0077 (issue #4, ainda não está no painel) os mapas de exploração e de tesouro que saem em baús
+(naufrágios, ruínas oceânicas e acampamentos abandonados) e os 16 itens `*_map` (incluindo os
+vendidos por cartógrafos) agora funcionam. Os mapas geram
+`map_id`, prévia de água e costa, marcador da estrutura e nome traduzido, e exibem o mapa ao
+segurar na mão. Os pixels e o passo de varredura ficam por jogador (`MapData::color_version` e
+`Player::synced_map_versions` com `PlayerMapState`, espelhando `MapItemSavedData.HoldingPlayer`),
+então reconectar ou passar o mapa para outro jogador preserva a prévia de água e costa em vez de
+mandar só os ícones. Em `MapData::update`, o raio de varredura (`128 / escala`) cai pela metade em
+dimensões com teto (`has_ceiling`, como o Nether) e cada tick percorre só 1/16 das colunas
+(`(x & 15) == (step & 15)`), como no `MapItem.update` do jogo oficial, mantendo a guarda de chunk
+carregado e a correção das cores (`BRIGHTNESS_*`). O parser de loot descartava `exploration_map`,
+`filtered` e `set_name`, e `Player::tick_maps` só sincronizava `filled_map`. Segue
+`ExplorationMapFunction`, `FilteredFunction`, `SetNameFunction`, `MapItem.renderBiomePreviewMap`,
+`MapItem.update`, `MapItemSavedData.createFresh`/`addDecoration` e `Items.java` (`MapItem::new`)
+do jogo oficial 26.3.
+
+`skip_existing_chunks`: agora é respeitado em `ExplorationMapFunction` e nas trocas de cartógrafo
+(sempre `true`). Quando ativo, a busca ignora chunks já gerados via consulta síncrona somente ao
+cabeçalho da região (`Level::is_chunk_generated_sync`: 4 bytes no Anvil e 8 bytes no Pump, sem
+decodificar o chunk) e também ignora estruturas já marcadas por mapas anteriores, mantidas **em
+memória durante a sessão** (`claimed_structures`; a persistência em disco em `data/map_*.dat` e
+`data/minevates_claimed_structures.dat` foi separada para o PR seguinte (branch
+`feat/persistencia-mapas`). Tanto a consulta ao cabeçalho da região quanto o lock de região
+(`read()`) acontecem exclusivamente dentro da fila em segundo plano fora do tick (nunca na thread
+do tick; `/locate` passa `skip_existing_chunks = false`). Nos baús de tesouro enterrado
+(`shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`), o próprio jogo original 26.3 usa
+`skip_existing_chunks: false`; o `true` vale para mapas de acampamentos abandonados
+(`abandoned_camp_*`) e cartógrafos.
+
+Resolução assíncrona fora do tick: a busca da estrutura (`find_nearest_map_structure_with_deadline`)
+e a prévia de bioma (`render_biome_preview_from_generator`) saíram da thread do tick e rodam numa
+fila limitada em segundo plano (`1` worker por vez, limite de `64` tarefas pendentes, prazo de
+`2 s` por mapa), tirando a espera do tick ao abrir baús, barris, funis, comparadores e ao trocar
+com cartógrafo (issue `#95`). Mapas pendentes ficam marcados com `pending: true` até terminar (não
+são enviados pelo `Player::tick_maps` nem clonados na mesa de cartografia
+enquanto pendentes). Se o prazo estourar, a busca/prévia aborta e o mapa é finalizado sem travar o
+servidor. `tests/bots/mapas-exploracao.sh` agora ativa `/perfil lento 100`, mede o `/perfil`
+durante a abertura dos baús de naufrágio e acampamento abandonado (para registrar a medição no PR
+num ambiente Mac/Linux release) e confere também o mapa `abandoned_camp_map` (zoom 2,
+`skip_existing_chunks: true`).
+
+Limitação conhecida: neste patch (0077), os dados de mapa (`MapData`, pixels e marcadores) e a lista `claimed_structures` ficam apenas em memória — ao reiniciar o servidor, os mapas voltam em branco (sem a prévia nem o marcador da estrutura) e as estruturas já apontadas deixam de ser lembradas até a entrada do PR de persistência em disco (branch `feat/persistencia-mapas`). Mapas em molduras e o componente `MapDecorations` no item também ficam para depois.
+
+Medição (`/perfil`, binário Linux release no container `minevates-dev`, mesmo mundo com 441 chunks
+carregados, 1 bot parado em `0.5 120 0.5` segurando mapa de escala 0 com 16.384 pixels preenchidos,
+janela de 21 s / 410 ticks): sem o corte de 1/16 por coluna, a fase `jogadores` custava 0,86 ms/tick
+em média (máx 1,8 ms; `TOTAL do tick` 10,29 ms, MSPT 10,5 ms; `jogadores(1)` no pior tick:
+807,4 µs); com o corte `(x & 15) == (step & 15)`, `jogadores` caiu abaixo do corte de 0,1 ms/tick
+do `/perfil` (`TOTAL do tick` 7,51 ms, MSPT 7,6 ms; `jogadores(1)` no pior tick: 124,6 µs; controle
+sem mapa: 7,85 ms / 37,8 µs no pior tick). Na primeira varredura, o `mcbot` confirmou exatamente
+1.024 pixels/tick (`128×128 / 16`) ao longo de 16 ticks.
+
+Testes: `tests/bots/mapas-exploracao.sh` (inclui reconexão validando pixels e ícones via `mcbot`,
+sem reinício do servidor — o teste de reinício e disco fica na branch `feat/persistencia-mapas`) e testes de unidade em
+`pumpkin-util` (2 ok), `pumpkin-world` (`structure_finder`: 3 ok; `file_manager`: 3 ok) e
+`pumpkin-core` (`world::map`: 12 ok; `world::loot`: 33 ok). Em `structure_finder.rs`, o patch
+também aplica o `locate_offset` do jogo oficial (`[9, 0, 9]` de
+`structure_set/buried_treasures.json`) via `structure_locate_offset`, para que o X do mapa de
+tesouro enterrado e o `/locate` caiam diretamente no baú em `(+9, +9)` do chunk em vez do canto
+`(0, 0)`; o `mcbot` expõe as coordenadas dos ícones em `list=[...]` na linha `MAP`, usado por
+`tests/bots/mapas-exploracao.sh`.

@@ -218,6 +218,7 @@ pub(super) fn problem(th: bool, p: &Problem) -> String {
         Problem::TooBig => tr(th, "&cที่ดินใหญ่เกินไป", "&cEsse Terreno e grande demais").to_owned(),
         Problem::Overlaps(who) => format!("&c{} {who}", tr(th, "ทับที่ดินของ", "Isso invade o Terreno de")),
         Problem::NeedBlocks(n) => format!("&c{} {n} {}", tr(th, "บล็อกจองไม่พอ ขาดอีก", "Blocos de Terreno insuficientes, faltam"), tr(th, "บล็อก", "blocos")),
+        Problem::Protected(id) => format!("&c{} &f{id}", tr(th, "ทับพื้นที่ของเซิร์ฟเวอร์:", "Isso invade uma area protegida do servidor:")),
         Problem::TooMany(n) => format!("&c{} {n} {}", tr(th, "จองได้ไม่เกิน", "No maximo"), tr(th, "ที่", "Terrenos por jogador")),
     }
 }
@@ -230,6 +231,7 @@ pub(super) fn short_problem(th: bool, p: &Problem) -> String {
         Problem::TooSmall(n) => format!("{} {n}", tr(th, "พื้นที่อย่างน้อย", "Area minima:")),
         Problem::TooBig => tr(th, "ใหญ่เกินไป", "Grande demais").to_owned(),
         Problem::Overlaps(who) => format!("{} {who}", tr(th, "ทับของ", "Invade")),
+        Problem::Protected(id) => format!("{} {id}", tr(th, "ทับพื้นที่ของเซิร์ฟเวอร์:", "Area protegida:")),
         Problem::NeedBlocks(n) => format!("{} {n} {}", tr(th, "ขาดอีก", "Faltam"), tr(th, "บล็อก", "blocos")),
         Problem::TooMany(n) => format!("{} {n} {}", tr(th, "ได้สูงสุด", "Limite de"), tr(th, "ที่", "terrenos")),
     }
@@ -281,6 +283,18 @@ pub(super) fn clan_tag(st: &mut State, k: &str, for_: ClanFor) -> Option<String>
 pub(super) fn same_clan(st: &mut State, a: &str, b: &str) -> bool {
     let ta = clan_tag(st, a, ClanFor::Build);
     ta.is_some() && ta == clan_tag(st, b, ClanFor::Build)
+}
+
+/// MINEVATES PATCH: no claim on a region of the server where building is refused (a /claim had made one inside the
+/// spawn: it blocked a Christmas present and the spawn's doors and buttons for everybody). Asked of the regions plugin.
+/// ponytail: no answer (regions not installed, or busy that instant) lets the claim through; refuse then if it matters.
+pub(super) fn regions_allow(k: &str, dim: &str, a: (i32, i32), b: (i32, i32)) -> Result<(), Problem> {
+    let ask = serde_json::json!({ "kind": "area", "flag": "build", "world": dim, "x1": a.0, "z1": a.1, "x2": b.0, "z2": b.1, "player": k });
+    let answer = c::ipc("regions", &ask);
+    match answer.as_ref().and_then(|a| a.get("regions")?.as_array()?.first()) {
+        Some(id) => Err(Problem::Protected(id.as_str().unwrap_or_default().to_owned())),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn is_admin(sender: &CommandSender) -> bool {

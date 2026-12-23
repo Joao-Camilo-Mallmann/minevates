@@ -8,7 +8,7 @@ use pumpkin_plugin_api::ItemStack;
 use crate::land;
 
 use super::visual::{clear_center_marks, show};
-use super::{NS, PREFIX, State, free, key, problem, tr};
+use super::{NS, PREFIX, State, free, key, problem, regions_allow, tr};
 
 const TOOL_KEY: &str = "tool";
 
@@ -98,7 +98,7 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
                 clear_center_marks(p, session);
                 tr(th, "&cคุณไม่ใช่เจ้าของที่ดินนี้แล้ว", "&cVoce nao e mais o dono deste Terreno").to_owned()
             }
-            Some(_) => match st.book.resize(&st.cfg, id, fixed, (x, z), left) {
+            Some(_) => match regions_allow(&k, &dim, fixed, (x, z)).and_then(|()| st.book.resize(&st.cfg, id, fixed, (x, z), left)) {
                 Ok(()) => {
                     st.dirty = true;
                     if let Some(cl) = st.book.claims.iter().find(|cl| cl.id == id).cloned() {
@@ -116,7 +116,7 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
         tr(th, "&eยกเลิกการเลือกมุมแล้ว", "&eMarcacao cancelada").to_owned()
     } else if let Some((first_dim, fx, fz)) = session.first.take().filter(|f| f.0 == dim) {
         debug_assert_eq!(first_dim, dim);
-        match st.book.create(&st.cfg, &k, &name, &dim, (fx, fz), (x, z), left, c::now_secs()) {
+        match regions_allow(&k, &dim, (fx, fz), (x, z)).and_then(|()| st.book.create(&st.cfg, &k, &name, &dim, (fx, fz), (x, z), left, c::now_secs())) {
             Ok(id) => {
                 st.dirty = true;
                 st.ledgers.entry(k.clone()).or_default().name = name;

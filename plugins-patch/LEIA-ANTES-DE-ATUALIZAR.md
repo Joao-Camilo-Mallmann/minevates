@@ -251,6 +251,14 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     (0 = ninguém ficou de fora).
   - Todas as regras e números: `docs/terrenos-visualizacao.md`, "Todas as regras".
 
+- `regions` e `claims`: o claims pergunta ao regions antes de criar ou aumentar um Terreno (pelo
+  `/claim criar`, pelo `/claim max`, pela Pá de Terreno ou ao redimensionar) e recusa se ele encosta numa região onde construir
+  é proibido para o jogador ("Isso invade uma area protegida do servidor: spawn"). O `/claim`
+  criava o Terreno direto, sem passar pelo regions, e um ficou no meio do spawn (-8..2, 5..15),
+  travando um presente de Natal e as portas e botões dali para todo mundo. O regions responde
+  `{"kind":"area","flag","world","x1","z1","x2","z2","player"}` com as regiões que recusam. Sem
+  resposta (regions não instalado), o Terreno é criado como antes. Teste: `tests/bots/terreno-spawn.sh`.
+
 - `regions` e `claims`: explosão, pistão e fogo só olham a região ou o Terreno do mundo onde
   aconteceram (issue #89). Antes os eventos não diziam o mundo e a proteção valia nas mesmas
   coordenadas em todos: a região do spawn do overworld (-36..36) barrava explosões no End perto
@@ -269,7 +277,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `c440d66b8ca3e48708858e8edf218554cd8628d84cd85ac2f10977293624b793`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `7af0257938506d189c0b294599b10730ee7fcfd0758c4a9365fd52a7fc1cc97e`
+  sha256 `97b600bcee873bfacae0c3aa212c1c87fd5ef0b8cbd73c6d8ce20398f0799760`
 - `clans-0.10.1-minevates.wasm`
   sha256 `882a2745862c7af1d26d81f649355de65f9ecc7a58e54aae6a4a643738c14313`
 - `eventos-minevates.wasm`
@@ -283,7 +291,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `perms-0.10.1-minevates.wasm`
   sha256 `11b6a021638c7c0897aca0dcbde9809c898f794d4ad8f36833e84495d8fce8ac`
 - `regions-0.10.1-minevates.wasm`
-  sha256 `6085403fcf4c76e8f9ab16c62d6c7d8c68feff8168e6cbaa3b20ead8473fa852`
+  sha256 `baeef8120f8d9aa969565dd49adbe075689a6105f0bdac52f261cc95ea41ab99`
 - `rewards-0.10.1-minevates.wasm`
   sha256 `6711ac04b65c51a459b159360f5c0f0a95d88fa424ee842b9316475efe7712cd`
 - `skins-0.10.1-minevates.wasm`
