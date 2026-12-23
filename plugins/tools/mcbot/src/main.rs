@@ -508,7 +508,8 @@ fn main() {
                     let eid = r.varint().unwrap_or(-1);
                     let _uuid = r.take(16);
                     let kind = r.varint().unwrap_or(-1);
-                    seen.lock().unwrap().insert(kind, eid);
+                    // ids only grow: the highest is the newest, even if an older one comes back into view
+                    seen.lock().unwrap().entry(kind).and_modify(|newest| *newest = eid.max(*newest)).or_insert(eid);
                     kinds.insert(eid, kind);
                     // then x y z, velocity (LpVec3: 0, or 6 bytes plus a varint when bit 4 is set),
                     // three rotation bytes, data (owner id of a projectile, facing of a frame...)
