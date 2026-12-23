@@ -56,7 +56,8 @@ As regras de jogo, com todos os números, estão em `docs/terrenos-visualizacao.
   - **Não usar `EntitySpawnEvent` para isso:** medido em 20/12, custa cerca de 0,2 ms por item que nasce em qualquer lugar do servidor (40 rodadas de 1.024 itens: 65 s sem ele, 74 s com ele).
 - **Proteção e mão secundária:** `OnInteract` lê as duas mãos (`held` e `held_off`): balde, enxada, machado, pá, isqueiro etc. na mão secundária exigem a mesma permissão que na principal. O balde depende só dessa checagem, porque o Pumpkin ignora o cancelamento de `PlayerBucketEmptyEvent`.
 - **Clã na proteção:** `clan_tag` guarda a resposta do `clans`. O desenho (`CLAN_SHOWN_SECS`) e a permissão (`CLAN_TRUST_SECS`) aceitam até 30 s, como na `main`: cada pergunta é uma chamada ao `clans` feita com o estado do `claims` travado. Por isso quem acabou de entrar no clã pode ser barrado por até 30 s, e quem saiu pode construir por até 30 s. Um aviso do `clans` na hora da mudança resolveria isso sem perguntar mais vezes; não existe ainda.
-- **Sem cobertura:** fechar o inventário cheio com a pá no cursor dropa a pá sem evento (`offer_or_drop_stack`), e a API não deixa ler o item de uma entidade no chão.
+- **Pá que cai sem evento:** fechar o inventário cheio com a pá no cursor dropa a pá sem avisar o plugin (`offer_or_drop_stack`), e a API não deixa ler o item de uma entidade no chão. Um funil pode levá-la: `OnSmelt` (`FurnaceSmeltEvent`) e `OnCrafter` (`CrafterCraftEvent`) a apagam, sem pepita nem conserto (`tests/bots/claims-pa-fornalha.sh`). A sacola ainda a aceita.
+- **Clique do mouse com outros plugins:** o host do Pumpkin só entrega `clicked_item` e `cursor` ao primeiro plugin que escuta o `InventoryClickEvent`; os outros recebem `None`. `shovel_in_click` confere o inventário (`land::inventory_slot`) e guarda em `ON_MOUSE` quem está com a pá no mouse. Teste a pá sempre com outro plugin ligado (`servidor claims basics`).
 
 ### Outros guardas
 - `tool_click` (resize): revalida existência do terreno, `cl.dim == dim` e `cl.owner == k || ignoring`.
@@ -68,7 +69,7 @@ As regras de jogo, com todos os números, estão em `docs/terrenos-visualizacao.
 ## 4. Orçamentos de desempenho (anti-lag)
 
 - **`on_tick` (2 Hz / 10 ticks):**
-  - Visualização por proximidade roda **somente** quando `holding_exclusive_shovel(p)` ou `/claim ver` (`session.radar_on`) está ativo (graveto só exibe no clique via `show`).
+  - Visualização por proximidade roda **somente** quando `holding_exclusive_shovel(p)` ou `/claim ver` (`session.radar_on`) está ativo (o graveto só diz o dono, sem linha; `show` acende por 20 s só por comando: `/claim criar`, `/claim confirmar`, `/claim info` e os vizinhos do `/claim max`).
   - Mostra apenas o terreno atual + até 4 vizinhos adjacentes dentro de `adjacent_margin` (4 blocos), ou em área livre até 4 terrenos próximos dentro de `view_radius` (16 blocos), via `Book::visible_claim_indices` (sem clonar `Claim`/`BTreeMap`).
   - **Só trabalha quando algo muda:** de cada jogador guarda-se um resumo (`Session::drawn`) de tudo de que as linhas dele dependem: mundo, pá na mão, `/claim ver`, os terrenos que ele vê e o tamanho deles, prévia, saldo (com prévia da pá), terrenos fixados. Enquanto o resumo é o mesmo, o jogador é pulado. A posição só entra se a distância corta alguma linha: um terreno inteiro à vista é igual de qualquer lugar dele. A relação (seu, clã, amigo) fica em `Session::relations`. Não há redesenho periódico.
   - `max_square_radius` na HUD ao caminhar em área livre é recalculado no máximo a cada 1 s (`full_second`) ou quando `dim`, saldo ou `book.version` mudam.

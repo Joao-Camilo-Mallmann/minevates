@@ -3,16 +3,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use mcsv_common as c;
+use pumpkin_plugin_api::block_entity::BlockEntityType;
 use pumpkin_plugin_api::common::{BlockPos, ClickType, Hand};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockExplodeEvent, BlockFromToEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
     BlockSpreadEvent, CreatureSpawnEvent, EntityDamageByEntityEvent, EntityExplodeEvent, EventHandler, EventPriority, FromIntoEvent,
-    InteractAction, InventoryClickEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerCommandSendEvent, PlayerDeathEvent,
+    CrafterCraftEvent, FurnaceSmeltEvent,
+    InteractAction, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerCommandSendEvent, PlayerDeathEvent,
     PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerLeaveEvent, PlayerRespawnEvent, ProjectileLaunchEvent,
     SignChangeEvent,
 };
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::scheduler::SchedulerExt;
+use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::wit::pumpkin::plugin::event::EntityInteractionAction;
 use pumpkin_plugin_api::world::BlockFlags;
 use pumpkin_plugin_api::{Context, EntityType, GameRule, GameRuleValue, Server};
@@ -20,9 +23,9 @@ use pumpkin_plugin_api::{Context, EntityType, GameRule, GameRuleValue, Server};
 use crate::land;
 
 use super::tool::{
-    held, held_off, holding_exclusive_shovel, is_exclusive_shovel, offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
+    has_exclusive_shovel, held, held_off, holding_exclusive_shovel, is_exclusive_shovel, offhand_exclusive_shovel, strip_exclusive_shovel, tool_click,
 };
-use super::visual::{clear_center_marks, reset_center_at, show, touch_border};
+use super::visual::{clear_center_marks, reset_center_at, touch_border};
 use super::{NS, PREFIX, State, debug, describe, key, now_ms, same_clan, tr, try_lock};
 
 fn deny(p: &Player, th: bool, owner: &str) {
@@ -308,10 +311,8 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
                 let th = st.cfg.thai();
                 let here = st.book.at(&p.get_world().get_dimension(), x, z).cloned();
                 match here {
-                    Some(cl) => {
-                        show(st, p, &cl);
-                        c::tell(p, &format!("{PREFIX}&e{} {}", tr(th, "ที่ดินของ", "Terreno de"), describe(th, &cl)));
-                    }
+                    // MINEVATES PATCH: only says whose it is. The lines are for who holds the claim shovel
+                    Some(cl) => c::tell(p, &format!("{PREFIX}&e{} {}", tr(th, "ที่ดินของ", "Terreno de"), describe(th, &cl))),
                     None => c::tell(p, &format!("{PREFIX}&7{}", tr(th, "ตรงนี้ยังไม่มีใครจอง", "Ninguem criou Terreno aqui"))),
                 }
             }
@@ -715,11 +716,72 @@ fn remove_thrown_shovel(server: &Server, p: &Player) {
             .filter(|x| matches!(x.get_type(), EntityType::Item) && land::thrown_from(hand, x.get_position(), x.get_velocity()));
         if let (Some(shovel), None) = (from_hand.next(), from_hand.next()) {
             shovel.remove();
+            on_mouse().retain(|who| *who != name);
             if let Some(p) = &player {
                 shovel_gone(p);
             }
         }
     });
+}
+
+/// MINEVATES PATCH: who took the claim shovel with the mouse in their own inventory, for `shovel_in_click`.
+static ON_MOUSE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn on_mouse() -> MutexGuard<'static, Vec<String>> {
+    ON_MOUSE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How many slots of a window come before the ones of the player. `None` = the player's own inventory.
+fn slots_before(window: Option<Screen>) -> i16 {
+    match window {
+        None | Some(Screen::Generic9x1 | Screen::Generic3x3 | Screen::Crafter3x3) => 9,
+        Some(Screen::Generic9x2) => 18,
+        Some(Screen::Generic9x3 | Screen::ShulkerBox) => 27,
+        Some(Screen::Generic9x4) => 36,
+        Some(Screen::Generic9x5) => 45,
+        Some(Screen::Generic9x6) => 54,
+        Some(Screen::Crafting) => 10,
+        Some(Screen::BrewingStand | Screen::Hopper) => 5,
+        Some(Screen::Loom | Screen::Smithing) => 4,
+        Some(Screen::Enchantment | Screen::Stonecutter) => 2,
+        Some(Screen::Beacon) => 1,
+        // It shows no slot of the player
+        Some(Screen::Lectern) => i16::MAX,
+        Some(_) => 3,
+    }
+}
+
+/// MINEVATES PATCH: is the claim shovel in the slot clicked, and is it on the mouse? Pumpkin hands the two items to the
+/// first plugin that listens to the click only: every other one gets `None`, and which one is first depends on the
+/// plugins installed. So without them the slot is looked up in the inventory, and the mouse is remembered from the click
+/// that took the shovel. In the window of a chest the shovel cannot be taken with the mouse at all.
+fn shovel_in_click(e: &Data<InventoryClickEvent>) -> (bool, bool) {
+    if let Some(cursor) = &e.cursor {
+        return (e.clicked_item.as_ref().is_some_and(is_exclusive_shovel), is_exclusive_shovel(cursor));
+    }
+    let slot = land::inventory_slot(slots_before(e.window_type), e.raw_slot);
+    let on_slot = slot.and_then(|s| e.player.get_inventory_item(s)).as_ref().is_some_and(is_exclusive_shovel);
+    let name = e.player.get_name();
+    let on_cursor = on_mouse().contains(&name) && !has_exclusive_shovel(&e.player);
+    if !on_cursor {
+        on_mouse().retain(|who| *who != name);
+        if on_slot && e.window_type.is_none() && matches!(e.click_type, ClickType::Left | ClickType::Right) {
+            on_mouse().push(name);
+        }
+    }
+    (on_slot, on_cursor)
+}
+
+/// MINEVATES PATCH: with the window closed nothing is on the mouse any more.
+struct OnInventoryClose;
+impl EventHandler<InventoryCloseEvent> for OnInventoryClose {
+    fn handle(&self, _server: Server, e: Data<InventoryCloseEvent>) -> Data<InventoryCloseEvent> {
+        if !on_mouse().is_empty() {
+            let name = e.player.get_name();
+            on_mouse().retain(|who| *who != name);
+        }
+        e
+    }
 }
 
 /// MINEVATES PATCH: the claim shovel goes nowhere but the player's own slots: no container, furnace or 2x2 craft grid.
@@ -730,8 +792,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
         if e.cancelled {
             return e;
         }
-        let on_slot = e.clicked_item.as_ref().is_some_and(is_exclusive_shovel);
-        let on_cursor = e.cursor.as_ref().is_some_and(is_exclusive_shovel);
+        let (on_slot, on_cursor) = shovel_in_click(&e);
         // Still on the cursor: the click before was the start of a drag inside the window, not a throw
         if on_cursor {
             forget_thrown(&e.player);
@@ -757,6 +818,51 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
             e.cancelled = true;
             debug(&format!("{}: clique com a Pa de Terreno em outro inventario bloqueado", e.player.get_name()));
             c::action_bar(&e.player, "&7A Pa de Terreno nao pode ser guardada. Para se livrar dela, jogue fora");
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: the claim shovel never becomes a gold nugget: the furnace destroys it. It gets there without a click:
+/// dropped by a full inventory when the window closes, or out of a bundle, and taken by a hopper. The event says only
+/// "golden shovel" and not in which world, so the furnace is looked up at that position in each one.
+struct OnSmelt;
+impl EventHandler<FurnaceSmeltEvent> for OnSmelt {
+    fn handle(&self, server: Server, mut e: Data<FurnaceSmeltEvent>) -> Data<FurnaceSmeltEvent> {
+        if e.cancelled || land::short(&e.source_item) != "golden_shovel" {
+            return e;
+        }
+        for world in server.get_all_worlds() {
+            let furnace = match world.get_block_entity(e.block_pos) {
+                Some(BlockEntityType::FurnaceBlockEntity(f)) => f.get_container(),
+                Some(BlockEntityType::BlastingFurnaceBlockEntity(f)) => f.get_container(),
+                _ => continue,
+            };
+            if furnace.get_stack(0).as_ref().is_some_and(is_exclusive_shovel) {
+                furnace.set_stack(0, None);
+                e.cancelled = true;
+                debug(&format!("Pa de Terreno apagada na fornalha em {} {} {}", e.block_pos.x, e.block_pos.y, e.block_pos.z));
+            }
+        }
+        e
+    }
+}
+
+/// MINEVATES PATCH: two shovels in a Crafter are "repaired" into a plain one, which does melt: it destroys them instead.
+struct OnCrafter;
+impl EventHandler<CrafterCraftEvent> for OnCrafter {
+    fn handle(&self, _server: Server, mut e: Data<CrafterCraftEvent>) -> Data<CrafterCraftEvent> {
+        if e.cancelled || land::short(&e.result.get_registry_key()) != "golden_shovel" {
+            return e;
+        }
+        if let Some(BlockEntityType::CrafterBlockEntity(crafter)) = e.target_world.get_block_entity(e.block_pos) {
+            let grid = crafter.get_container();
+            for slot in 0..grid.get_size() {
+                if grid.get_stack(slot).as_ref().is_some_and(is_exclusive_shovel) {
+                    grid.set_stack(slot, None);
+                    e.cancelled = true;
+                }
+            }
         }
         e
     }
@@ -841,6 +947,9 @@ pub(super) fn register(context: &Context) -> Result<(), String> {
     context.register_event_handler(OnInteract, EventPriority::Normal, true)?;
     context.register_event_handler(OnDrop, EventPriority::Normal, true)?;
     context.register_event_handler(OnInventoryClick, EventPriority::Normal, true)?;
+    context.register_event_handler(OnInventoryClose, EventPriority::Normal, true)?;
+    context.register_event_handler(OnSmelt, EventPriority::Normal, true)?;
+    context.register_event_handler(OnCrafter, EventPriority::Normal, true)?;
     context.register_event_handler(OnBucketEmpty, EventPriority::Normal, true)?;
     context.register_event_handler(OnBucketFill, EventPriority::Normal, true)?;
     context.register_event_handler(OnSign, EventPriority::Normal, true)?;

@@ -7,7 +7,7 @@ use pumpkin_plugin_api::ItemStack;
 
 use crate::land;
 
-use super::visual::{clear_center_marks, show};
+use super::visual::clear_center_marks;
 use super::{NS, PREFIX, State, free, key, problem, regions_allow, tr};
 
 const TOOL_KEY: &str = "tool";
@@ -75,7 +75,8 @@ pub(super) fn strip_exclusive_shovel(p: &Player) {
     }
 }
 
-/// A right click with the claim tool.
+/// A right click with the claim tool. It pins no line (`visual::show`): the shovel in the hand already shows them, and
+/// they have to go away with it.
 pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
     let th = st.cfg.thai();
     let k = key(p);
@@ -101,9 +102,6 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
             Some(_) => match regions_allow(&k, &dim, fixed, (x, z)).and_then(|()| st.book.resize(&st.cfg, id, fixed, (x, z), left)) {
                 Ok(()) => {
                     st.dirty = true;
-                    if let Some(cl) = st.book.claims.iter().find(|cl| cl.id == id).cloned() {
-                        show(st, p, &cl);
-                    }
                     format!("&a{} &7· {} &f{}", tr(th, "ปรับขนาดที่ดินแล้ว", "Terreno redimensionado"), tr(th, "บล็อกจองเหลือ", "blocos de Terreno restantes"), free(st, &k))
                 }
                 Err(e) => problem(th, &e),
@@ -121,9 +119,6 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
                 st.dirty = true;
                 st.ledgers.entry(k.clone()).or_default().name = name;
                 let made = st.book.claims.iter().find(|cl| cl.id == id).cloned();
-                if let Some(cl) = &made {
-                    show(st, p, cl);
-                }
                 // MINEVATES PATCH: the same lines as a claim made by command
                 match made {
                     Some(cl) if !th => land::created_text(cl.x2 - cl.x1 + 1, cl.z2 - cl.z1 + 1, free(st, &k)),
@@ -141,12 +136,10 @@ pub(super) fn tool_click(st: &mut State, p: &Player, x: i32, z: i32) {
         match here {
             Some(cl) if (cl.owner == k || st.ignoring.contains(&k)) && cl.is_corner(x, z) => {
                 let fixed = (if x == cl.x1 { cl.x2 } else { cl.x1 }, if z == cl.z1 { cl.z2 } else { cl.z1 });
-                show(st, p, &cl);
                 st.sessions.entry(k).or_default().resize = Some((cl.id, fixed));
                 format!("&e{} &7· {}", tr(th, "คลิกตำแหน่งใหม่ของมุมนี้เพื่อปรับขนาด", "Clique onde este canto deve ficar (ande para ver a previa)"), tr(th, "พิมพ์ /claim cancelar เพื่อยกเลิก", "/claim cancelar para desistir"))
             }
             Some(cl) => {
-                show(st, p, &cl);
                 format!("&e{} {}", tr(th, "ตรงนี้เป็นที่ดินของ", "Este e o Terreno de"), super::describe(th, &cl))
             }
             None => {

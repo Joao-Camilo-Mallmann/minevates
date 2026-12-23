@@ -120,6 +120,16 @@ impl Default for Config {
     }
 }
 
+/// MINEVATES PATCH: which slot of the player's inventory (0 to 8 is the hotbar) is slot `raw` of an open window, whose
+/// first `own` slots are not the player's: 27 in a chest, 9 in the player's own screen (craft grid and armour).
+pub fn inventory_slot(own: i16, raw: i16) -> Option<u8> {
+    match raw - own {
+        n @ 0..27 => u8::try_from(n + 9).ok(),
+        n @ 27..36 => u8::try_from(n - 27).ok(),
+        _ => None,
+    }
+}
+
 pub fn short(name: &str) -> &str {
     name.trim().strip_prefix("minecraft:").unwrap_or(name.trim())
 }
@@ -1721,6 +1731,14 @@ mod tests {
         }
         assert_eq!(ground_kind("nether_portal", false, false, true), Ground::Other);
         assert_eq!(ground_kind("powder_snow", false, false, true), Ground::Other);
+    }
+
+    #[test]
+    fn window_slots_of_the_player() {
+        // Chest: 27 of its own, then the inventory, then the hotbar
+        assert_eq!([26, 27, 53, 54, 62, 63].map(|raw| inventory_slot(27, raw)), [None, Some(9), Some(35), Some(0), Some(8), None]);
+        // The player's own screen: the off hand (45) is not one of them, nor is a click outside
+        assert_eq!([-999, 4, 9, 36, 44, 45].map(|raw| inventory_slot(9, raw)), [None, None, Some(9), Some(0), Some(8), None]);
     }
 
     #[test]

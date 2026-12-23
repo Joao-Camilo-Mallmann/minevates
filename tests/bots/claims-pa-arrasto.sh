@@ -8,7 +8,7 @@
 # com numeros copiados do Pumpkin (land::HAND_BELOW_EYE e land::thrown_from). Se uma atualizacao mudar a
 # fisica dos itens, a pa passa a ficar no chao e "a pa nao ficou no chao" falha aqui: copie os numeros de novo.
 source "$(dirname "$0")/lib.sh"
-servidor claims
+servidor claims basics   # com outro plugin ouvindo os cliques, o Pumpkin nao diz ao claims qual e o item
 repete() { local i; for i in $(seq "$1"); do printf '%s; ' "$2"; done; }
 espera() { for _ in $(seq 120); do grep -q "SENT $2\$" "$W/$1.log" && return 0; sleep 0.25; done; return 1; }
 terra() { local n; n=$(q "clear $1 minecraft:dirt 0" | grep -o "Found [0-9]*" | grep -o "[0-9]*"); echo "${n:-0}"; }

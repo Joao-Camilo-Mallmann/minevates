@@ -19,7 +19,7 @@ confere "o /claim criar longe do spawn cria o Terreno" grep -q "Terreno criado" 
 confere "o /claim criar que so encosta no entorno do spawn e recusado" grep -q "area protegida do servidor" Caio.log
 confere "o spawn ficou sem Terreno" nao grep -q "Terreno criado" Ana.log
 confere "o /claim max perto do spawn diz o motivo" grep -q "area protegida do servidor" Davi.log
-confere "e nao deixa previa para confirmar" nao grep -q "Terreno criado" Davi.log
+confere "e nao deixa previa para confirmar" grep -q "Nada para confirmar" Davi.log
 for _ in $(seq 40); do grep -q "Eva left" server.log && break; sleep 1; done
 grep '^CHAT' Eva.log | grep -n "" > eva.txt
 confere "a pa nao cria Terreno que encosta na arena" test "$(grep -m1 -n 'area protegida do servidor' eva.txt | cut -d: -f1)" -lt "$(grep -m1 -n 'Terreno criado' eva.txt | cut -d: -f1)"

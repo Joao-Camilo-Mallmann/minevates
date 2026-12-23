@@ -229,7 +229,8 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     linhas somem sem reiniciar e a proteção continua igual.
   - Pá de Terreno (`/claim pa`), a única que marca cantos e mostra as linhas: indestrutível, não quebra
     blocos, não dá dano, não pode ser guardada em baú ou fornalha, e some ao ser
-    jogada fora ou na morte sem `keepInventory`. O `/claim pa` dá outra (espera de 5 s). A pá de ouro comum deixa de demarcar, e
+    jogada fora ou na morte sem `keepInventory`. Se um funil a levar até uma fornalha, a fornalha a apaga, sem
+    pepita. O `/claim pa` dá outra (espera de 5 s). A pá de ouro comum deixa de demarcar, e
     clicar no chão com ela mostra um aviso na barra (a cada 30 s). O
     graveto continua mostrando o dono.
   - `/claim` sozinho mostra o menu (antes criava o terreno); `/claim criar <n>` usa o
@@ -277,7 +278,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `c440d66b8ca3e48708858e8edf218554cd8628d84cd85ac2f10977293624b793`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `97b600bcee873bfacae0c3aa212c1c87fd5ef0b8cbd73c6d8ce20398f0799760`
+  sha256 `bcba4524ca0c219dcd5d37e9f48c6252a993ef6ad24e80c2b7d19018a6cbc947`
 - `clans-0.10.1-minevates.wasm`
   sha256 `882a2745862c7af1d26d81f649355de65f9ecc7a58e54aae6a4a643738c14313`
 - `eventos-minevates.wasm`
