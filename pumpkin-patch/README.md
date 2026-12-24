@@ -332,6 +332,122 @@ segurou a trava por mais que o tempo de calcular a senha do registro (cerca de 2
 mesmo com o blocklog acima de 16 MB, gravando pela fila. Testes de unidade em `espelho.rs`
 (cópia nos dois sentidos, fila em ordem, caminho para fora da pasta recusado).
 
+0087 (issue #165; o 0086 está reservado para o PR #164) a farm de raid funciona. O 0081 ainda
+deixava a onda sem lugar numa farm feita para o jogo oficial: a barra enchia, esvaziava e ficava
+lá, sem nenhum mob. Quatro diferenças no `Raid`, todas como no jogo oficial: os pés ficam um bloco
+acima do topo da coluna (o heightmap dá o bloco do topo, e o 0081 punha os pés dentro dele, então
+só valia chão com grama baixa, neve ou tapete em cima, nunca pedra lisa); X e Z da coluna sorteada
+são arredondados para baixo (`floor`; o `as i32` arredondava para o zero e, no fim da contagem,
+perdia o passo aleatório de 0 a 2 blocos: com a contagem em 0 o oficial alcança 180 colunas e o
+Pumpkin alcançava 56); com mais de 7 s de contagem, coluna dentro da vila (`is_village`) é
+recusada; e, na 6ª busca sem lugar no mesmo tick, a raid acaba e a barra some (o 0081 esperava o
+tick seguinte até o limite de 40 min). O centro da raid passa a ser a média dos pontos de
+interesse ocupados da vila (camas, bancadas, sinos) a até 64 blocos de onde o omen virou raid; a
+posição do jogador só vale sem nenhum (antes era sempre a do jogador, e o bloco da farm ficava
+fora do lugar). Testes de unidade em `raid.rs` (arredondamento, média, contagem das buscas) e
+teste com bots `tests/bots/raid-farm.sh`: plataforma de pedra lisa cercada de água, um único bloco
+numa coluna que só o `floor` alcança, nenhum lugar válido (a barra some) e jogador longe da
+bancada (o centro é o da vila); sem o 0087, os quatro falham.
+
+0085 (issue #95) DAB (dynamic activation of brain, a ideia do Pufferfish), desligado por padrão
+(`[world.dab]` no `pumpkin.toml`, `enabled = false`). Ligado, o mob longe de todos os jogadores
+escolhe objetivos (os dois `GoalSelector`) e roda o cérebro (`tick_brain`: sensores e
+comportamentos) só a cada `distância² / 2^activation_dist_mod` ticks, no máximo `max_tick_freq`;
+mais perto que `start_distance` blocos, nada muda. Com os padrões (12, 20, 8): a 32 blocos pensa a
+cada 4 ticks, a 64 a cada 16, a partir de 72 uma vez por segundo. O resto do tick continua a cada
+tick: andar, cair, empurrar, o caminho já escolhido, controles de movimento e olhar, dano, fogo,
+idade. Pensam sempre: mob com alvo (o `target` dos goals ou o `ATTACK_TARGET` do cérebro), em
+pânico (`IS_PANICKING`), ferido há pouco (`HURT_BY`, `last_hurt_by_mob`, `hurt_cooldown`),
+pegando fogo, na corda, montado ou com passageiro, de raid, domesticado, o dragão, o Wither, o
+Warden e os tipos de `blacklisted_entities` (`"minecraft:villager"` ou `"villager"`). O mob
+guarda o tick em que pensou pela última vez e pensa de novo quando passaram `freq` ticks, então
+o intervalo nunca passa de `max_tick_freq`, mesmo com a distância mudando a cada tick; na vez
+dele escolhe e roda objetivos (sem a alternância de ticks pares e ímpares do jogo, que podia cair
+sempre no tick ímpar e nunca escolher um alvo). O primeiro intervalo de cada mob varia com o id,
+para os mobs de uma farm não pensarem todos no mesmo tick.
+Desligado, cada mob só confere, a cada tick, que o DAB está desligado. Medição no Mac (release,
+`tests/bots/dab.sh` com `MEDIR=1`: um bot parado e 300 mobs, aldeões, esqueletos, creepers e
+vacas, a 20-120 blocos, `/perfil` de 30 s; duas rodadas, a segunda com os dois servidores ao
+mesmo tempo): entidades de 1,39 para 0,90 e de 1,56 para 1,13 ms/tick (28 a 35% a menos); por mob,
+aldeão de 7,8 para 3,6 e de 9,0 para 5,1 µs, esqueleto de 3,9 para 2,5 e de 4,7 para 3,2, creeper
+de 3,2 para 2,2 e de 3,8 para 2,8, vaca de 2,8 para 2,3 e de 3,5 para 2,8. Com o agendador
+pelo último tick de IA, por cima da série até o 0084 e de novo em par: entidades de 5,36 para
+3,88 ms/tick (28% a menos), aldeão de 32,2 para 17,2 µs, esqueleto de 17,9 para 12,8, creeper de
+15,4 para 11,9, vaca de 12,8 para 11,1 (a máquina estava mais lenta nessa rodada). O resto do custo do
+mob (movimento, física, colisão) continua; no servidor, onde o aldeão custa 45 µs, o ganho
+absoluto deve ser maior. Teste com bots `tests/bots/dab.sh` (ligado e com `DAB=0`): o zumbi
+perto ataca o jogador, o aldeão perto abre a troca, a vaca longe cai (física a cada tick), a vaca
+a 110 blocos no fundo de uma coluna de água fica no fundo com DAB (o objetivo de nadar roda uma
+vez por segundo) e boia sem ele, e o zumbi a 90 blocos acha o aldeão e o ataca. Testes de
+unidade em `entity/mob/dab.rs`: frequência por distância e o intervalo que não passa do teto
+com a frequência mudando a cada tick.
+
+0084 (issue #95) os mobs procuram só os vizinhos de que precisam. Três buscas por tick de cada
+mob copiavam todas as entidades da caixa em volta e descartavam quase todas; numa farm de
+aldeões essa caixa tem dezenas de aldeões. Pegar itens do chão e o sensor de itens dos aldeões
+pedem ao índice só itens; a colisão do movimento pede só os tipos que podem ser sólidos
+(`may_be_collidable`: barcos e jangadas, carrinhos, shulker, happy ghast e almofada; jogador
+nunca é); e o sensor de vizinhos dos aldeões calcula cada distância uma vez antes de ordenar,
+em vez de ler as duas posições a cada comparação (mesma ordem). Um tipo novo que sobrescreva
+`is_collidable` precisa entrar em `may_be_collidable`. Medição numa cópia da farm de ferro e da
+base do servidor (184 aldeões, `HORA=14000`), as duas versões ligadas ao mesmo tempo para a carga
+da máquina ser a mesma: o tick de um aldeão foi de 21,8 para 18,1 µs e, trocando as portas, de
+15,0 para 12,5 µs (17% a menos; os aldeões juntos, de 3,9 para 3,2 ms por tick). Busca de
+caminho ficou de fora: é só 5% do tick do aldeão nessa farm. Teste de unidade de
+`may_be_collidable` e `tests/bots/aldeao-vizinhos.sh` (o aldeão pega o pão da célula e vai até a
+cenoura que vê, e o que cai em cima de shulker, barco e carrinho fica em cima, e em cima de
+aldeão atravessa), que passa igual antes e depois. O número 0083 não foi usado.
+
+0082 (issue #95) as entidades voltam a rodar em ilhas paralelas. Em 23/12, com 6 jogadores e
+1.407 entidades, o `/perfil` mostrou 0% dos ticks de entidade em paralelo e 47 ms por tick só de
+entidades. Duas causas, as duas corrigidas aqui:
+
+O papagaio era sempre "alcance global" (`ParrotEntity::has_global_tick_reach`, do PR #4486 do
+Pumpkin): bastava um papagaio no mundo, selvagem que fosse, para o planejamento desistir e rodar
+todas as entidades uma de cada vez (`% serie: entidade global` era 48 em 28 h). O que ele faz longe
+de si: imitar o som de um mob num raio de 20 blocos e pousar no ombro do dono encostado nele, os
+dois dentro do raio conservador (margem 16 + alcance de seguir). O único alcance longo de verdade é
+o teleporte até o dono a mais de 12 blocos (`FollowOwnerGoal`), então agora só conta como global o
+papagaio domesticado, sem ordem de sentar, com o dono no mesmo mundo a mais de 16 blocos.
+
+Nos outros ticks o plano estourava o orçamento de trabalho. Um mob sem tick auditado (aldeão,
+zumbi, esqueleto) alcança uma caixa de uns 100 blocos; numa fazenda densa todas se sobrepõem e cada
+célula de 16 blocos guarda centenas delas. `Grid::union_overlapping` percorria todos os membros de
+cada célula coberta só em parte, quadrático no tamanho da fazenda: 600 mobs em duas fazendas
+gastavam 8,6 milhões de passos contra um orçamento de 262.144. Agora a célula cujos membros já estão
+num conjunto só custa um passo (e para no primeiro que encosta, se o mob ainda não está nele), e o
+orçamento (`MAX_PLANNING_WORK`) é 8 vezes maior. Três testes do Pumpkin que conferem o estouro do
+orçamento usam caixas maiores. Teste de unidade `dense_clusters_of_conservative_reaches_fit_the_budget`
+(falha com qualquer uma das duas mudanças sozinha).
+
+O `/perfil` mostra o tempo do plano (`entidades: plano de ilhas`, já incluído em `entidades`), em
+que passo ele desistiu (`plano falhou em resolve`, `prune_block_writes`, `partition`), a ilha
+dominante e a fatia da maior ilha. Testes com bots: `tests/bots/papagaio-paralelo.sh` (com papagaios
+selvagens, `% serie: entidade global` vai de 100 para 0 e o domesticado continua pousando no ombro)
+e `tests/bots/ilhas-paralelo.sh` (`N=350`: quatro fazendas, cerca de 1.450 entidades; sem o 0082 o
+plano desiste em `resolve` ou `prune_block_writes` em todo tick; com o 0082, 100% dos ticks em
+paralelo, 26 ilhas, a maior com 25%). Num Mac de 10 núcleos dividido com outros testes, as entidades
+levaram 16,8 ms sem o 0082 e 10,7 ms com ele (3,1 ms de plano) com a máquina pouco carregada, e 25,4
+contra 17,2 ms (4,7 ms de plano) com carga média de 4 a 34. O servidor tem 4 vCPUs e um processador
+mais lento: conferir `entidades: plano de ilhas` no `/perfil` depois da atualização.
+
+0081 (issue #157) a onda da raid nasce no chão. O `find_random_spawn_pos` do `Raid` usava a
+altura do centro da vila em toda coluna sorteada e aceitava a primeira: os mobs nasciam onde
+caísse, na água, no ar ou dentro da pedra, e as farms de raid sobre a água não funcionavam. Agora,
+como no jogo oficial, a coluna sorteada dá a altura da superfície (heightmap `WorldSurface`), só
+vale chão onde um saqueador poderia nascer (`is_spawn_position_ok`, `OnGround`: bloco sólido
+embaixo, espaço livre e sem líquido) ou uma camada de neve, e só em chunk carregada; uma coluna
+ruim é pulada. Sem nenhum lugar válido, a onda espera e tenta de novo no tick seguinte (antes
+nascia no centro da vila). Teste com bots `tests/bots/raid-chao.sh`: a vila fica numa sala em
+y 0 dentro da pedra; sem o 0081 a onda nasce em y 2, dentro da pedra.
+
+0080 (issue #153) o carrinho é sólido para as outras entidades, como o barco e como no jogo
+oficial. O Pumpkin não declarava `is_collidable` no `AbstractMinecart`, e o padrão é `false`: a
+colisão de movimento (`get_entity_collisions`) ignorava o carrinho, e um carrinho que caía sobre
+outro (trilho quebrado embaixo, ou fora do trilho) ficava dentro dele. Teste com bots
+`tests/bots/carrinho-empilha.sh` (sem o 0080, os dois ficam na mesma altura); os carrinhos
+continuam se empurrando no trilho e fora dele (`tests/bots/carrinho-colisao.sh`).
+
 0079 (issue #146) a cama que explode no Nether e no End some também para o cliente. O Pumpkin
 apagava as duas metades sem avisar ninguém (só `SKIP_DROPS`, sem `NOTIFY_ALL`): o pé ainda chegava
 ao cliente, porque apagar a cabeça quebra o pé por `on_state_replaced` com `NOTIFY_ALL`, mas a cabeça

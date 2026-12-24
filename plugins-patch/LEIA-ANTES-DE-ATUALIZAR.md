@@ -54,6 +54,9 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   se o clan não escolheu). O `chat-format` em `plugins/data/basics/config.toml`
   usa a variável `{clan}`, que vira `[TAG] ` para quem está em um clan e fica
   vazia para quem não está.
+- `basics`: categorias do `/shop` aceitam `lore` opcional e `highlight = true`, que aplica brilho
+  e painéis decorativos apenas nos espaços livres da linha; ambos desligados por padrão. A categoria
+  Mercado fica destacada no slot 31. Categorias podem executar um comando de console em vez de abrir uma página; botões de comando sem preço também são aceitos; o console pode abrir `shop <jogador>` para retornar do mercado.
 - `basics`: limite diário de venda por item no `/sell`. A seção `[limits]` do
   `plugins/data/basics/worth.toml` diz quanto cada jogador vende por dia
   (hoje: 16 lingotes de ouro). O dia vira à meia-noite de Brasília. O
@@ -252,6 +255,37 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
     (0 = ninguém ficou de fora).
   - Todas as regras e números: `docs/terrenos-visualizacao.md`, "Todas as regras".
 
+- `market` (mercado entre jogadores, issue #16; entra no servidor agora): em português, sem imposto
+  nem taxa (quem vende recebe tudo). As pilas saem pelas licenças: sem licença, 2 anúncios no ar ao
+  mesmo tempo; licenças por 30 dias acrescentam 5, 10 ou 15 vagas (total 7, 12 ou 17), vendidas na tela de licenças do mercado
+  (a mesma de novo soma 30 dias, outra troca a atual). O preço é por unidade, com faixa por item no
+  `config.toml` (`[prices]`) para ir regulando. A primeira tela lista os itens à venda com o menor
+  preço por unidade; um clique mostra os anúncios daquele item do mais barato ao mais caro.
+  Livros encantados, poções, poções de arremesso e persistentes e flechas com efeito ficam
+  separados pelo encantamento ou efeito (`defs::kind`), cada um com o seu ícone e a sua menor oferta;
+  a faixa de preço continua a do item.
+  A categoria Mercado abre o mercado diretamente; as telas voltam à loja e à tela anterior,
+  e a tela de licenças mostra preços e pede confirmação. Anúncios próprios aparecem em cinza e
+  não podem ser comprados e permitem confirmar o cancelamento. Compras parciais escolhem a
+  quantidade; preços por unidade aceitam até dois decimais. A venda pela interface agrupa pilhas
+  com os mesmos componentes e limita cada anúncio ao máximo de uma pilha do item. Sem oferta nem
+  faixa específica, a sugestão vem de `suggested-price` (padrão 10 pilas); os botões ajustam o
+  preço até 100 pilas por clique. Meus anúncios pede confirmação antes de cancelar, e a retirada
+  de devolvidos gera uma linha no log. A API não expõe
+  componentes padrão explicitamente removidos, que podem não ser preservados no anúncio.
+  Vendas com vendedor offline
+  geram avisos no próximo login; ao voltar para uma versão anterior, entregue os avisos pendentes
+  do campo `notices` de `market.json` antes de reiniciar com a versão antiga. Antes de reverter,
+  copie também o objeto `licenses` de `market.json`; com o servidor parado, antes de iniciar a versão
+  nova, restaure apenas esse objeto no arquivo atualizado, sem sobrescrever anúncios ou outras
+  alterações feitas no intervalo. A lista soma as unidades e mostra a quantidade de ofertas; operações
+  geram logs com id, jogadores, item, quantidade e preço para recuperação manual. Inventário,
+  saldo e anúncios não são transacionais em uma interrupção do processo.
+  `market abrir <jogador>` (botão do `/shop`) abre a tela no tick seguinte. Precisa de
+  `[plugins.overrides.market]` no `pumpkin.toml` (sem ela o Pumpkin não carrega o plugin) e do
+  `config.toml` em `plugins/data/market/`: o deploy automático só troca os `.wasm`, então os dois e
+  a categoria nova do `shop.toml` sobem à mão. Teste: `tests/bots/mercado.sh`.
+
 - `regions` e `claims`: o claims pergunta ao regions antes de criar ou aumentar um Terreno (pelo
   `/claim criar`, pelo `/claim max`, pela Pá de Terreno ou ao redimensionar) e recusa se ele encosta numa região onde construir
   é proibido para o jogador ("Isso invade uma area protegida do servidor: spawn"). O `/claim`
@@ -274,7 +308,7 @@ não tem cor de tag.
 Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 
 - `basics-0.10.1-minevates.wasm`
-  sha256 `f89530313843b946f6f3f724d57fb6eb5c572980799054f70eae2a620fc1491b`
+  sha256 `67d2cfe5d5511d8e56588f0ff5d68d2d4bb1b1fbbcbbded006a306c09d28ccd3`
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `c440d66b8ca3e48708858e8edf218554cd8628d84cd85ac2f10977293624b793`
 - `claims-0.10.1-minevates.wasm`
@@ -291,6 +325,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
   sha256 `35929bf63fe8cdecc83179a324c9d46aba07d8e0f8ec1a7d93c95aede0768f7a`
 - `perms-0.10.1-minevates.wasm`
   sha256 `11b6a021638c7c0897aca0dcbde9809c898f794d4ad8f36833e84495d8fce8ac`
+- `market-0.10.1-minevates.wasm` — SHA-256 `ae089ca25e1cae072cac2da790cd7f96f171b8a4423dde2699524436707bad87`
 - `regions-0.10.1-minevates.wasm`
   sha256 `baeef8120f8d9aa969565dd49adbe075689a6105f0bdac52f261cc95ea41ab99`
 - `rewards-0.10.1-minevates.wasm`
@@ -318,9 +353,9 @@ só é ignorado pelo Pumpkin se o nome não terminar em `.wasm`.
        git apply --3way /tmp/minevates.patch
        cd plugins
        rustup target add wasm32-wasip2
-       cargo test -p clans -p basics -p graves -p oldpvp
-       cargo build --release --target wasm32-wasip2 -p basics -p clans -p graves -p oldpvp
-       # resultado: plugins/target/wasm32-wasip2/release/{basics,clans,graves,oldpvp}.wasm
+       cargo test -p clans -p basics -p graves -p oldpvp -p market
+       cargo build --release --target wasm32-wasip2 -p basics -p clans -p graves -p oldpvp -p market
+       # resultado: plugins/target/wasm32-wasip2/release/{basics,clans,graves,oldpvp,market}.wasm
 
    Depois do commit, troque `758fd35` neste texto pelo hash do novo commit
    "vendor".

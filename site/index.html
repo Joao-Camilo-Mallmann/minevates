@@ -352,7 +352,7 @@ details.log li b{color:var(--ink)}
     <div class="card"><h3>Ajuda</h3><table class="cmds"><tbody>
       <tr><td><code>/tutorial</code></td><td>Guia de entrada.</td></tr>
       <tr><td><code>/clantutorial</code></td><td>Guia de clans.</td></tr>
-      <tr><td><code>/economia</code></td><td>Guia de dinheiro, loja e recompensas (também <code>/dinheiro</code>).</td></tr>
+      <tr><td><code>/economia</code></td><td>Guia de dinheiro, loja, mercado e recompensas (também <code>/dinheiro</code>).</td></tr>
       <tr><td><code>/rules</code></td><td>Regras.</td></tr>
       <tr><td><code>/helpop &lt;msg&gt;</code></td><td>Chama a staff.</td></tr>
     </tbody></table><p style="margin-top:10px;color:var(--soft);font-size:14px">A staff aparece no chat com o prefixo <strong style="color:#ff5a5a">[Admin]</strong>.</p></div>
@@ -386,13 +386,21 @@ details.log li b{color:var(--ink)}
     </div>
     <div class="card"><h3>Loja: <code>/shop</code></h3>
       <p>Menu com categorias: blocos, cores, madeiras e biomas, Nether e End, decoração, comida, minérios, utilidades e drops. Clique para comprar; shift+clique compra a pilha inteira.</p>
-      <p>Na categoria <b>Drops</b> o servidor só compra.</p>
+      <p>Na categoria <b>Drops</b> o servidor só compra. O botão <b>Mercado dos jogadores</b>, em destaque, abre o <a href="#mercado">mercado</a>.</p>
     </div>
     <div class="card"><h3>Vender para o servidor</h3>
       <p><code>/sell hand</code> vende o item na mão e <code>/sell all</code> o inventário todo. Também dá para vender clicando com o botão direito na <code>/shop</code>.</p>
       <p>O servidor compra minérios (diamante, ouro, lápis, redstone, carvão), drops de monstros (pólvora, osso, flecha, linha, pérola do Ender, blaze rod e outros) e alguns troféus raros. Cada item tem um limite por dia, que zera à meia-noite.</p>
       <p>Itens renomeados ou encantados não são vendidos.</p>
     </div>
+  </div>
+  <div class="card" style="margin-top:20px" id="mercado">
+    <h3>Mercado dos jogadores: <code>/market</code></h3>
+    <p>Um jogador vende para o outro, sem taxa: quem vende recebe o valor inteiro. Abra com <code>/market</code> (ou <code>/mercado</code>) ou pelo botão em destaque na <code>/shop</code>; dá para ir e voltar entre a loja e o mercado pelos botões da tela.</p>
+    <p><b>Comprar</b>: a primeira tela mostra os itens à venda. Clique num item para ver os anúncios, do mais barato por unidade ao mais caro. Dá para comprar só uma parte do anúncio (1, 8, 16, 32 ou tudo). Se o inventário estiver cheio, a compra não acontece e nada é cobrado. O seu próprio anúncio aparece em cinza e não pode ser comprado; clicar nele abre a opção de cancelar.</p>
+    <p><b>Vender</b>: no mercado, clique em <b>Vender um item</b>, escolha o item do inventário, ajuste o preço por unidade e a quantidade (até uma pilha por anúncio) e confirme. Também dá para segurar o item e usar <code>/market vender &lt;preço por unidade&gt; [quantidade]</code>. Cada item tem uma faixa de preço permitida, para evitar golpes e erros de digitação; a tela sugere o preço da oferta mais barata.</p>
+    <p><b>Quantos anúncios</b>: todo mundo pode ter 2 no ar ao mesmo tempo. Licenças de 30 dias, compradas na tela do mercado, somam 5, 10 ou 15 vagas (total de 7, 12 ou 17). Comprar a mesma licença de novo soma os dias. As pilas das licenças saem da economia.</p>
+    <p><b>Quando vende</b>: as pilas caem na hora, mesmo com você offline; ao entrar, você vê o que vendeu. Anúncio que passa 7 dias sem vender volta para <code>/market caixa</code>, de onde você pega os itens de volta.</p>
   </div>
   <div class="card" style="margin-top:20px">
     <h3>Comandos de dinheiro</h3>
@@ -402,6 +410,10 @@ details.log li b{color:var(--ink)}
       <tr><td><code>/worth [item]</code></td><td>Preço de venda e quanto ainda dá para vender hoje. Sem item, vale o que está na mão.</td></tr>
       <tr><td><code>/paytoggle</code></td><td>Recusa pagamentos.</td></tr>
       <tr><td><code>/baltop</code></td><td>Ranking dos mais ricos.</td></tr>
+      <tr><td><code>/market</code></td><td>Mercado dos jogadores (também <code>/mercado</code>).</td></tr>
+      <tr><td><code>/market vender &lt;preço&gt; [qtd]</code></td><td>Anuncia o item da mão, com o preço por unidade.</td></tr>
+      <tr><td><code>/market meus</code></td><td>Seus anúncios; clique para cancelar e pegar o item de volta.</td></tr>
+      <tr><td><code>/market caixa</code></td><td>Itens de anúncios que venceram sem vender.</td></tr>
     </tbody></table>
   </div>
 </div></section>
@@ -458,13 +470,38 @@ details.log li b{color:var(--ink)}
     </ul>
     <h4>Correções</h4>
     <ul>
-      <li>Mapas de tesouro e de exploração encontrados em baús (naufrágios, ruínas oceânicas e acampamentos abandonados) e mapas vendidos por cartógrafos agora mostram a prévia de água e costa, o marcador do destino e o nome traduzido (<a href="https://github.com/mateusrovedaa/minevates/issues/4">#4</a>, corrigido pelo Lucas).</li>
-      <li>A cama que explode no Nether e no End deixava o lado do travesseiro como bloco fantasma: não quebrava, trocava de lugar com o bloco colocado e expulsava por voar quem pisava nela. Agora ela some por inteiro (<a href="https://github.com/mateusrovedaa/minevates/issues/146">#146</a>, achado pelo Arthur).</li>
-      <li>O <b>/claim</b> criava Terreno até dentro do spawn, onde a pá de ouro não deixa, e um Terreno lá travava um presente de Natal e as portas e botões do spawn para todo mundo. Agora nenhum Terreno pode encostar no spawn nem na arena (<a href="https://github.com/mateusrovedaa/minevates/issues/149">#149</a>).</li>
+      <li>No <b>/market</b>, todos os livros encantados apareciam juntos num só livro, sem mostrar o encantamento. Agora cada encantamento tem o seu ícone, com o encantamento à mostra e a sua menor oferta. O mesmo vale para poções e flechas com efeito (<a href="https://github.com/mateusrovedaa/minevates/issues/16">#16</a>).</li>
+      <li>As farms de raid feitas para o jogo original continuavam sem funcionar: a barra da raid enchia, esvaziava e ficava parada no alto da tela, sem nenhum mob. Agora, como no jogo original, os mobs nascem também em bloco liso (como pedra), nos mesmos lugares em volta do centro da vila (a média das camas e bancadas ocupadas, não onde o jogador estava), e uma raid que não acha onde nascer acaba e a barra some (<a href="https://github.com/mateusrovedaa/minevates/issues/165">#165</a>, achado pelo Lucas).</li>
     </ul>
   </div></details>
 
-  <details class="log" open><summary>22/12 <span>atualização com reinício</span></summary><div>
+  <details class="log"><summary>24/12 <span>atualização com reinício</span></summary><div>
+    <h4>Desempenho</h4>
+    <ul>
+      <li>Os aldeões e os outros mobs pesam menos no servidor: cada um procurava itens e obstáculos entre todos os bichos em volta, e numa farm de aldeões isso é muita gente. Agora cada busca olha só o que interessa. Numa cópia da farm de ferro do servidor, cada aldeão ficou 17% mais leve, sem mudar nada no jogo (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+    </ul>
+  </div></details>
+
+  <details class="log"><summary>23/12 <span>atualização com reinício</span></summary><div>
+    <h4>Correções</h4>
+    <ul>
+      <li>Mapas de tesouro e de exploração encontrados em baús (naufrágios, ruínas oceânicas e acampamentos abandonados) e mapas vendidos por cartógrafos agora mostram a prévia de água e costa, o marcador do destino e o nome traduzido (<a href="https://github.com/mateusrovedaa/minevates/issues/4">#4</a>, corrigido pelo Lucas).</li>
+      <li>A cama que explode no Nether e no End deixava o lado do travesseiro como bloco fantasma: não quebrava, trocava de lugar com o bloco colocado e expulsava por voar quem pisava nela. Agora ela some por inteiro (<a href="https://github.com/mateusrovedaa/minevates/issues/146">#146</a>, achado pelo Arthur).</li>
+      <li>O <b>/claim</b> criava Terreno até dentro do spawn, onde a pá de ouro não deixa, e um Terreno lá travava um presente de Natal e as portas e botões do spawn para todo mundo. Agora nenhum Terreno pode encostar no spawn nem na arena (<a href="https://github.com/mateusrovedaa/minevates/issues/149">#149</a>).</li>
+      <li>Carrinho que caía sobre outro (com o trilho de baixo quebrado, ou fora do trilho) ficava dentro dele. Agora um carrinho fica em cima do outro, como no jogo original (<a href="https://github.com/mateusrovedaa/minevates/issues/153">#153</a>, achado pelo Vitinzada).</li>
+      <li>Os mobs da raid nasciam em qualquer altura: dentro d'água, no ar ou até dentro da pedra, e as farms de raid não funcionavam. Agora eles nascem no chão, em cima de bloco sólido e fora d'água, como no jogo original (<a href="https://github.com/mateusrovedaa/minevates/issues/157">#157</a>).</li>
+    </ul>
+    <h4>Desempenho</h4>
+    <ul>
+      <li>Menos lag com muitos jogadores online: o servidor processava todos os mobs um de cada vez, sem usar os outros núcleos da máquina. Bastava um papagaio no mundo, mesmo selvagem, ou uma fazenda grande de aldeões ou de ferro. Agora papagaios selvagens e fazendas densas não impedem mais que bases distantes rodem em paralelo (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
+    </ul>
+    <h4>Economia</h4>
+    <ul>
+      <li><b>Mercado dos jogadores!</b> Abra o <b>/market</b> e escolha <b>Vender um item</b>, ou segure um item e use <b>/market vender &lt;preço por unidade&gt; [quantidade]</b>. Quem quer comprar abre <b>/market</b> (ou o <b>/shop</b>, categoria Mercado), escolhe o item e vê os anúncios do mais barato ao mais caro. Não tem taxa: quem vende recebe tudo. Todo mundo pode ter 2 anúncios no ar ao mesmo tempo; licenças de 30 dias acrescentam 5, 10 ou 15 vagas, para um total de 7, 12 ou 17 anúncios. Anúncio que não vende em 7 dias volta para <b>/market caixa</b> (<a href="https://github.com/mateusrovedaa/minevates/issues/16">#16</a>).</li>
+    </ul>
+  </div></details>
+
+  <details class="log"><summary>22/12 <span>atualização com reinício</span></summary><div>
     <h4>Correções</h4>
     <ul>
       <li>Quem entrava no servidor durante uma travada era expulso com "You have been kicked from the server". Agora a entrada espera a travada passar e o jogador entra (<a href="https://github.com/mateusrovedaa/minevates/issues/95">#95</a>).</li>
