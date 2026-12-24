@@ -571,10 +571,23 @@ fn main() {
                 } else if meta && id == cb::play::SET_ENTITY_LINK.0 {
                     let (attached, holder) = (r.i32().unwrap_or(-1), r.i32().unwrap_or(-1));
                     println!("LINK {attached} {holder}");
-                } else if meta && id == cb::play::REMOVE_ENTITIES.0 {
+                } else if id == cb::play::REMOVE_ENTITIES.0 {
                     let n = r.varint().unwrap_or(0);
-                    let ids: Vec<String> = (0..n).filter_map(|_| r.varint()).map(|v| v.to_string()).collect();
-                    println!("REMOVED [{}]", ids.join(","));
+                    let ids: Vec<i32> = (0..n).filter_map(|_| r.varint()).collect();
+                    // `type=N` only picks what is still in view: without the newest, the next one takes its place
+                    let mut seen = seen.lock().unwrap();
+                    for eid in &ids {
+                        let Some(kind) = kinds.remove(eid) else { continue };
+                        if seen.get(&kind) == Some(eid) {
+                            match kinds.iter().filter(|&(_, k)| *k == kind).map(|(other, _)| *other).max() {
+                                Some(next) => seen.insert(kind, next),
+                                None => seen.remove(&kind),
+                            };
+                        }
+                    }
+                    if meta {
+                        println!("REMOVED [{}]", ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+                    }
                 } else if id == cb::play::KEEP_ALIVE.0 {
                     let _ = conn.lock().unwrap().send(sb::play::KEEP_ALIVE.0, &body);
                 } else if id == cb::play::PING.0 {

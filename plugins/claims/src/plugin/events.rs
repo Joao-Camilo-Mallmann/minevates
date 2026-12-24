@@ -825,7 +825,8 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
 
 /// MINEVATES PATCH: the claim shovel never becomes a gold nugget: the furnace destroys it. It gets there without a click:
 /// dropped by a full inventory when the window closes, or out of a bundle, and taken by a hopper. The event says only
-/// "golden shovel" and not in which world, so the furnace is looked up at that position in each one.
+/// "golden shovel" and not in which world, so the furnace is looked up at that position in each one: the one that has
+/// just finished is burning, and Pumpkin put its cooking time back to 0 before the event.
 struct OnSmelt;
 impl EventHandler<FurnaceSmeltEvent> for OnSmelt {
     fn handle(&self, server: Server, mut e: Data<FurnaceSmeltEvent>) -> Data<FurnaceSmeltEvent> {
@@ -833,12 +834,12 @@ impl EventHandler<FurnaceSmeltEvent> for OnSmelt {
             return e;
         }
         for world in server.get_all_worlds() {
-            let furnace = match world.get_block_entity(e.block_pos) {
-                Some(BlockEntityType::FurnaceBlockEntity(f)) => f.get_container(),
-                Some(BlockEntityType::BlastingFurnaceBlockEntity(f)) => f.get_container(),
+            let (furnace, finished) = match world.get_block_entity(e.block_pos) {
+                Some(BlockEntityType::FurnaceBlockEntity(f)) => (f.get_container(), f.is_burning() && f.get_cooking_time_spent() == 0),
+                Some(BlockEntityType::BlastingFurnaceBlockEntity(f)) => (f.get_container(), f.is_burning() && f.get_cooking_time_spent() == 0),
                 _ => continue,
             };
-            if furnace.get_stack(0).as_ref().is_some_and(is_exclusive_shovel) {
+            if finished && furnace.get_stack(0).as_ref().is_some_and(is_exclusive_shovel) {
                 furnace.set_stack(0, None);
                 e.cancelled = true;
                 debug(&format!("Pa de Terreno apagada na fornalha em {} {} {}", e.block_pos.x, e.block_pos.y, e.block_pos.z));
