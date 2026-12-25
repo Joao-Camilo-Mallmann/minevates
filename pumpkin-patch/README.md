@@ -629,3 +629,56 @@ também aplica o `locate_offset` do jogo oficial (`[9, 0, 9]` de
 tesouro enterrado e o `/locate` caiam diretamente no baú em `(+9, +9)` do chunk em vez do canto
 `(0, 0)`; o `mcbot` expõe as coordenadas dos ícones em `list=[...]` na linha `MAP`, usado por
 `tests/bots/mapas-exploracao.sh`.
+
+0086 (issue #4, separado do PR do 0077, ainda não está no painel) persistência em disco dos dados
+de mapa e das estruturas já marcadas. Cada mapa finalizado é salvo em `<mundo>/data/map_<id>.dat`,
+NBT gzip com os campos do jogo oficial (mais `minevates_decorations`, para preservar os marcadores
+de exploração e tesouro). As estruturas já apontadas com `skip_existing_chunks: true` ficam em
+`<mundo>/data/minevates_claimed_structures.dat`. Ao ligar, o `map_id` inicial avança além de
+`max_saved_map_id`, o maior ID com arquivo.
+
+Uma thread só (`mapa-disco`, como a `poi-escrita` do 0078) grava esses arquivos, então o autosave de
+cada mundo e o `/save-all` nunca usam o mesmo `.dat.tmp` ao mesmo tempo e uma cópia velha não cai
+por cima de uma nova. No autosave o tick só manda um aviso: a cópia, o gzip e a escrita são da
+thread. O `/save-all` e o desligamento esperam ela terminar. Gravação que falha fica marcada e vai
+de novo no próximo save. O mapa na mão do jogador que ainda não está em memória também é lido por
+ela (aparece alguns ticks depois); só a mesa de cartografia e a criação de mapas, ações raras que
+precisam da resposta na hora, ainda podem ler o arquivo no tick, uma vez por mapa.
+
+O `/save-all` avisa quando algum mapa não foi gravado (o resto é salvo do mesmo jeito) e o
+desligamento registra o erro no log.
+
+Se o servidor for morto (`kill`): o mapa é gravado ao ser criado (mapa vazio usado, mapa ampliado
+ou travado, mapa de baú ou de cartógrafo), sem esperar o autosave. O que se perde é o desenho
+explorado desde o último autosave, que volta ao andar com o mapa na mão. A criação só põe a gravação
+na fila da `mapa-disco` e não espera por ela, para o tick não parar com o disco: num `kill` entre as
+duas coisas (em geral alguns milissegundos, mais se o disco da hospedagem engasgar) o arquivo ainda
+não existe, e o item, se já tinha sido salvo, fica em branco.
+
+O mapa de baú ou de cartógrafo é gravado já em `pending`, com o pedido de busca dentro
+(`minevates_request`: destino, origem, raio, marcador). Se o servidor parar antes de a busca
+terminar (`kill`, ou desligamento com a fila ainda cheia depois de 2 s), a busca é refeita, fora do
+tick, na primeira vez que alguém segurar o mapa. Num `kill` antes de esse arquivo chegar ao disco, na
+mesma janela acima, ela não é refeita. A estrutura marcada com `skip_existing_chunks` guarda o ID do
+mapa que a recebeu, e vai para o disco antes do mapa pronto: a busca refeita pode ficar com a própria
+estrutura, e nenhum outro mapa aponta para ela.
+
+IDs: ao ligar, o `level.dat` é gravado com 1.000 IDs reservados à frente (`MAP_ID_RESERVE`), e o
+`stop` grava o próximo ID exato. Depois de um `kill`, o ID de um mapa não vai para outro, nem se o
+arquivo dele não chegou ao disco, nem no binário antigo, que não conhece os arquivos; os IDs só pulam
+para a frente. Se passarem de 1.000 mapas novos sem reiniciar, a reserva seguinte só vai para o disco
+no próximo save do `level.dat` (`/save-all` ou `stop`).
+
+Volta segura: um binário antigo ignora `data/map_*.dat` e
+`data/minevates_claimed_structures.dat`, e continua os IDs a partir do `level.dat`.
+
+Testes: `tests/bots/mapas-exploracao.sh` (agora incluindo a gravação na criação, o reinício do
+servidor e a busca interrompida), `tests/bots/mapas-kill.sh` (`kill -9` antes do autosave e os IDs
+depois dele) e os 9 testes de persistência em `world::map`
+(`map_data_disk_round_trip_preserves_pixels_and_decorations`,
+`claimed_structures_persist_across_restart`, `pending_map_is_not_saved_until_resolved`,
+`failed_map_write_is_retried`, `autosaves_and_save_all_at_the_same_time_keep_the_last_change`,
+`new_map_reaches_disk_without_an_autosave_and_loads_off_the_tick`,
+`pending_map_keeps_its_search_across_a_restart`,
+`claim_blocks_other_maps_but_not_its_own_search_after_a_restart`,
+`saving_a_map_puts_its_claim_on_disk_with_it`).

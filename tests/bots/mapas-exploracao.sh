@@ -61,6 +61,13 @@ acha_slot() {
   ' <<< "$data"
 }
 
+# desenho <log do bot>: uma linha por envio dos pixels: quantos, a soma das cores e o marcador do destino
+# (o ultimo icone; o do jogador vem antes e muda com a posicao)
+desenho() { sed -nE 's/^MAP [0-9]+ .*bytes=16384 (filled=[0-9]+ sum=[0-9]+) list=\[.*;([0-9]+:[^];]+)\].*/\1 marcador=\2/p' "$1"; }
+
+# aborta "<motivo>": a preparacao falhou, os testes seguintes dariam falhas enganosas
+aborta() { echo "ABORTADO: $1"; tail -n 20 "$W/server.log"; exit 2; }
+
 CAMP_SLOT=$(acha_slot "abandoned_camp_map" "$CAMP")
 if [ -n "$CAMP_SLOT" ]; then
   bot Acamp "wait 3; place -1 120 0; wait 2; click $CAMP_SLOT 0 1; wait 1; closewin; slot 8; wait 4; quit"
@@ -76,6 +83,18 @@ if [ -n "$CAMP_SLOT" ]; then
 else
   confere "achou slot do abandoned_camp_map no bau" false
 fi
+
+# o mapa e gravado ao ser criado: um kill antes do autosave nao pode deixar o item em branco (patch 0086)
+IDS=$(echo "$SHIP $CAMP" | grep -oE 'map_id: *[0-9]+' | grep -oE '[0-9]+' | sort -u)
+confere "mapas dos baus chegam ao disco sem stop nem save-all" bash -c '
+  [ -n "$2" ] || exit 1
+  for _ in $(seq 20); do
+    falta=0
+    for id in $2; do [ -s "$1/world/data/map_$id.dat" ] || falta=1; done
+    [ "$falta" = 0 ] && exit 0
+    sleep 1
+  done
+  exit 1' _ "$W" "$IDS"
 
 SLOT=$(acha_slot "buried_treasure_map" "$SHIP")
 
@@ -148,6 +167,56 @@ if [ -n "$SLOT" ]; then
       }'\'' <<< "$list"
     ' _ "$W/Mao.log"
   fi
+
+  # desenho do mapa antes do reinicio. Mao vai para longe da area do mapa (nada e redesenhado la), e a
+  # ultima vez que o servidor mandou os pixels e o desenho final
+  rm -f "$W/Mao.log"
+  bot Mao "wait 3; slot 8; wait 10; quit"
+  MAO_PID=$!
+  c "gamemode creative Mao"; c "tp Mao 5000 120 5000"
+  wait "$MAO_PID" 2>/dev/null || true
+  ANTES=$(desenho "$W/Mao.log" | tail -n 1)
+
+  # reinicia o servidor na mesma pasta e confere que data/map_*.dat mantem previa e marcador
+  echo stop >&3
+  for _ in $(seq 30); do kill -0 "$SP" 2>/dev/null || break; sleep 1; done
+  kill -0 "$SP" 2>/dev/null && aborta "o servidor nao desligou em 30 s, o reinicio nao foi testado (veja $W/server.log)"
+  confere "servidor salva arquivo data/map_*.dat" bash -c 'compgen -G "$1/world/data/map_*.dat" > /dev/null' _ "$W"
+  # mapa 500: o servidor parou antes de a busca terminar, e o arquivo so tem o pedido (minevates_request:
+  # buried_treasure a partir de 1 120 0). Ao segurar o mapa, a busca e refeita
+  mkdir -p world/data
+  base64 -d > world/data/map_500.dat <<< "H4sIAAAAAAAC/+3cTU7DMBCG4bH6Q2mFRFU2XIMlKyQ4AAvENjLx0FpJY7CdEnoZrooDSD0Cm/fZjO1vNL7BLEUmsnqw2T5rTD50IpuvpUxdeTEyS7Vt1Szk3Pm9dj/5Zu87raN9zbfhoPEjxNYZuczR1o3vto8h+Vz6jJF137V+77O6p7+wPM7bUDfqyq9nw712WaOI3JXb8XQ7k3kd2hBTOQsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPh/S1mPGwcONmuqor73mvJEzFAiU+pnqUOpx7F3IStXYt/ZcQWBXJ9WFbz00aurclSb+qgLWTqtQ/ztm8USDUamxxD2ZehFUhvrXRWt830qc2+MXKXGv1U6+HH8tqp3fdeMkXwD0dVByEJBAAA="
+  "$PUMPKIN_BIN" < console.in > server2.log 2>&1 &
+  SP=$!
+  for _ in $(seq 120); do
+    grep -q "Server is now running" server2.log && break
+    kill -0 "$SP" 2>/dev/null || break
+    sleep 1
+  done
+  grep -q "Server is now running" server2.log || aborta "o servidor nao voltou depois do stop (veja $W/server2.log)"
+  mv server.log server1.log && ln -s server2.log server.log
+
+  # Mao entra longe do mapa, onde saiu: o primeiro desenho que chega e o do arquivo, sem nada redesenhado
+  rm -f "$W/Mao.log"
+  bot Mao "wait 3; slot 8; wait 4; quit"
+  MAO_PID=$!
+  wait "$MAO_PID" 2>/dev/null || true
+  DEPOIS=$(desenho "$W/Mao.log" | head -n 1)
+  echo "desenho antes: $ANTES | depois: $DEPOIS"
+  confere "reiniciar o servidor preserva os mesmos pixels e o marcador do buried_treasure_map" bash -c '
+    echo "$1" | grep -qE "^filled=[1-9]" && [ "$1" = "$2" ]' _ "$ANTES" "$DEPOIS"
+
+  bot Volta "wait 6; slot 0; wait 8; quit"
+  VOLTA_PID=$!
+  c "tp Volta 0.5 120 0.5"; c "gamemode survival Volta"; c "clear Volta"
+  c "give Volta minecraft:buried_treasure_map[minecraft:map_id=500] 1"
+  for _ in $(seq 20); do
+    grep -qE '^MAP 500 icons=[2-9].*bytes=16384 filled=[1-9]' "$W/Volta.log" 2>/dev/null && break
+    kill -0 "$VOLTA_PID" 2>/dev/null || break
+    sleep 1
+  done
+  wait "$VOLTA_PID" 2>/dev/null || true
+  confere "mapa que parou no meio da busca e refeito ao segurar" grep -qE '^MAP 500 icons=[2-9].*bytes=16384 filled=[1-9]' "$W/Volta.log"
 else
   confere "achou slot do buried_treasure_map no bau" false
 fi
