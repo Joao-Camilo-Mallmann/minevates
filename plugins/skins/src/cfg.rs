@@ -19,7 +19,9 @@ pub struct Config {
     pub mineskin_api_key: String,
     /// Seconds a player waits between two /skin changes (0..=3600).
     pub cooldown_seconds: u64,
-    /// Hours a fetched skin is kept before it is asked for again (1..=720).
+    // MINEVATES PATCH: Mojang account skins recheck at most once per minute on join / /skin <nick>
+    // (issue #120); cache-hours now applies only to image-link skins (/skin url).
+    /// Hours a fetched image-link skin is kept before it is asked for again (1..=720).
     pub cache_hours: u64,
     /// Show a new skin to the other players at once by respawning the player where they stand
     /// (a short flicker for them; they see their own new skin after rejoining). Off = everyone

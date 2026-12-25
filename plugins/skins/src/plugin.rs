@@ -12,7 +12,7 @@
 //! player's own view of themselves changes when they next join. Nothing is sent by hand.
 //!
 //! Fetching never blocks: requests are handed to the host and polled from the tick task.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -40,8 +40,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A skin being made by MineSkin is asked about this often, this many times.
 const MINESKIN_POLL: Duration = Duration::from_secs(2);
 const MINESKIN_POLLS: u8 = 15;
-/// A player is not respawned for a new skin sooner than this many ticks after joining.
-const SETTLE_TICKS: u64 = 40;
+// MINEVATES PATCH: monotonic durations and backoff bounds (issue #120 / #95)
+/// A player is not updated/respawned for a new skin sooner than this long after joining (and never before /login completes).
+const SETTLE: Duration = Duration::from_secs(2);
+const FLUSH_INTERVAL: Duration = Duration::from_secs(10);
+const BACKOFF_BASE_SECS: u64 = 60;
+const BACKOFF_MAX_SECS: u64 = 300;
 
 /// Whom to tell how a fetch went: the sender of a `/skin` command.
 #[derive(Clone)]
@@ -68,7 +72,18 @@ struct Job {
     choice: Choice,
     stage: Stage,
     pending: Option<Pending>,
+    // MINEVATES PATCH: track resolved profile id to cache it and fall back if a cached uuid 404s
+    uuid: Option<String>,
+    used_cached_uuid: bool,
     /// Players (as they are named) who get the skin when it arrives.
+    wearers: Vec<String>,
+    tell: Vec<Tell>,
+}
+
+// MINEVATES PATCH: deduplicate pending requests in the queue as well as active jobs (issue #95)
+struct Queued {
+    key: String,
+    choice: Choice,
     wearers: Vec<String>,
     tell: Vec<Tell>,
 }
@@ -76,15 +91,22 @@ struct Job {
 struct State {
     cfg: Config,
     store: Store,
-    tick: u64,
+    last_flush: Instant,
     jobs: Vec<Job>,
-    queue: VecDeque<(Choice, Option<String>, Option<Tell>)>,
+    queue: VecDeque<Queued>,
     /// Lowercase name → Unix second until which `/skin` is refused.
     cooldown: HashMap<String, u64>,
-    /// Lowercase name → tick of the join, for players who are in the world.
-    joined: HashMap<String, u64>,
-    /// Players to respawn for a new skin, and the tick from which.
-    refresh: Vec<(u64, String)>,
+    // MINEVATES PATCH: in-memory recheck times and failure backoff avoid rewriting cache.json
+    // or hammering Mojang during outages/429s (issue #120 / #95).
+    last_checked: HashMap<String, u64>,
+    backoff: HashMap<String, (u32, u64)>,
+    mojang_backoff_until: u64,
+    /// Lowercase name → join instant, for players who are in the world.
+    joined: HashMap<String, Instant>,
+    // MINEVATES PATCH: players skipped in OnLogin (Bedrock or already-signed skin with no /skin choice)
+    skipped: HashSet<String>,
+    /// Players whose skin should be applied/respawned after /login, and the instant from which.
+    refresh: Vec<(Instant, String, Cached)>,
     fetched: u64,
     failed: u64,
 }
@@ -125,17 +147,27 @@ fn skin_of(c: &Cached) -> PlayerSkin {
     PlayerSkin { value: c.value.clone(), signature: Some(c.signature.clone()) }
 }
 
+// MINEVATES PATCH: account skins recheck at most once per minute using in-memory last_checked;
+// image-link skins keep using cache-hours (issue #120).
+fn lookup_choice<'a>(st: &'a State, choice: &Choice, now: u64) -> Lookup<'a> {
+    let key = choice.key();
+    let (keep, checked_at) = match choice {
+        Choice::Name { .. } => (store::NAME_REFRESH_SECS, st.last_checked.get(&key).copied()),
+        Choice::Url { .. } => (st.cfg.cache_hours * 3600, None),
+    };
+    st.store.lookup_with(&key, now, keep, checked_at)
+}
+
 /// The textures `name` should wear now, if they are known; starts a fetch when they are not
 /// (or are old). `tell` goes with that fetch.
 fn resolve(st: &mut State, name: &str, tell: Option<Tell>) -> Option<Cached> {
     let now = c::now_secs();
-    let keep = st.cfg.cache_hours * 3600;
     let chosen = st.store.choice(name).cloned();
     let explicit = chosen.is_some();
     let Some(choice) = chosen.or_else(|| own(&st.cfg, name)).or_else(|| store::pick_default(&st.cfg.default_skins, name).map(|s| Choice::Name { skin: s.to_owned() })) else {
         return None;
     };
-    let found = match st.store.lookup(&choice.key(), now, keep) {
+    let found = match lookup_choice(st, &choice, now) {
         Lookup::Have(c) => Ok(Some(c.clone())),
         Lookup::Missing => Ok(None),
         Lookup::Fetch { stale } => Err(stale.cloned()),
@@ -148,7 +180,7 @@ fn resolve(st: &mut State, name: &str, tell: Option<Tell>) -> Option<Cached> {
             if fallback == choice {
                 return None;
             }
-            let found = match st.store.lookup(&fallback.key(), now, keep) {
+            let found = match lookup_choice(st, &fallback, now) {
                 Lookup::Have(c) => Ok(Some(c.clone())),
                 Lookup::Missing => Ok(None),
                 Lookup::Fetch { stale } => Err(stale.cloned()),
@@ -189,10 +221,44 @@ fn request(cfg: &Config, choice: &Choice, stage: &Stage, id: &str) -> Request {
     req
 }
 
+// MINEVATES PATCH: start a queued or new job, reusing cached profile UUID for 24 h (issue #120)
+fn start_job(st: &mut State, q: Queued, now: u64) {
+    let (stage, id, uuid, used_cached_uuid) = match &q.choice {
+        Choice::Name { .. } => {
+            if let Some(c) = st
+                .store
+                .cache
+                .get(&q.key)
+                .filter(|c| !c.missing && store::valid_uuid(&c.uuid) && now.saturating_sub(c.uuid_at) < store::UUID_KEEP_SECS)
+            {
+                (Stage::Profile, c.uuid.clone(), Some(c.uuid.clone()), true)
+            } else {
+                (Stage::Id, String::new(), None, false)
+            }
+        }
+        Choice::Url { .. } => (Stage::Make, String::new(), None, false),
+    };
+    let pending = http::start(request(&st.cfg, &q.choice, &stage, &id)).ok();
+    let mut job = Job { key: q.key, choice: q.choice, stage, pending, uuid, used_cached_uuid, wearers: q.wearers, tell: q.tell };
+    if job.pending.is_none() {
+        // The host refused the request outright (no permission, bad address)
+        job.stage = Stage::Wait(String::new(), Instant::now(), MINESKIN_POLLS);
+    }
+    st.jobs.push(job);
+}
+
 /// Start fetching `choice` (or join the fetch of it that is under way). `wearer` gets it when
 /// it arrives.
 fn fetch(st: &mut State, choice: Choice, wearer: Option<String>, tell: Option<Tell>) {
+    let now = c::now_secs();
     let key = choice.key();
+    // MINEVATES PATCH: respect per-key backoff for both Name and Url (and global 429 cooldown for Name)
+    if tell.is_none() {
+        let mojang_paused = matches!(choice, Choice::Name { .. }) && now < st.mojang_backoff_until;
+        if mojang_paused || st.backoff.get(&key).is_some_and(|(_, until)| now < *until) {
+            return;
+        }
+    }
     if let Some(job) = st.jobs.iter_mut().find(|j| j.key == key) {
         if let Some(w) = wearer {
             if !job.wearers.iter().any(|x| x.eq_ignore_ascii_case(&w)) {
@@ -202,20 +268,23 @@ fn fetch(st: &mut State, choice: Choice, wearer: Option<String>, tell: Option<Te
         job.tell.extend(tell);
         return;
     }
+    if let Some(queued) = st.queue.iter_mut().find(|q| q.key == key) {
+        if let Some(w) = wearer {
+            if !queued.wearers.iter().any(|x| x.eq_ignore_ascii_case(&w)) {
+                queued.wearers.push(w);
+            }
+        }
+        queued.tell.extend(tell);
+        return;
+    }
+    let q = Queued { key, choice, wearers: wearer.into_iter().collect(), tell: tell.into_iter().collect() };
     if st.jobs.len() >= MAX_JOBS {
         if st.queue.len() < MAX_QUEUE {
-            st.queue.push_back((choice, wearer, tell));
+            st.queue.push_back(q);
         }
         return;
     }
-    let stage = if matches!(choice, Choice::Name { .. }) { Stage::Id } else { Stage::Make };
-    let pending = http::start(request(&st.cfg, &choice, &stage, "")).ok();
-    let mut job = Job { key, choice, stage, pending, wearers: wearer.into_iter().collect(), tell: tell.into_iter().collect() };
-    if job.pending.is_none() {
-        // The host refused the request outright (no permission, bad address)
-        job.stage = Stage::Wait(String::new(), Instant::now(), MINESKIN_POLLS);
-    }
-    st.jobs.push(job);
+    start_job(st, q, now);
 }
 
 /// How a fetch ended.
@@ -223,7 +292,19 @@ enum Outcome {
     Got(String, String),
     /// No such account.
     Missing,
-    Failed(String),
+    Failed {
+        why: String,
+        retry_after: Option<u64>,
+    },
+}
+
+// MINEVATES PATCH: read Retry-After seconds on Mojang 429 responses to avoid worsening rate limits
+fn parse_retry_after(resp: &http::Response) -> Option<u64> {
+    let secs = resp
+        .header("retry-after")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| s.clamp(BACKOFF_BASE_SECS, BACKOFF_MAX_SECS));
+    Some(secs.unwrap_or(BACKOFF_BASE_SECS))
 }
 
 /// A few words out of an error answer (`{"error":"…"}`, `{"errors":[{"message":"…"}]}`).
@@ -241,23 +322,23 @@ fn advance(cfg: &Config, job: &mut Job) -> Option<Outcome> {
     if let Stage::Wait(id, at, left) = &job.stage {
         if job.pending.is_none() {
             if id.is_empty() {
-                return Some(Outcome::Failed("request refused".into()));
+                return Some(Outcome::Failed { why: "request refused".into(), retry_after: None });
             }
             if Instant::now() < *at {
                 return None;
             }
             if *left == 0 {
-                return Some(Outcome::Failed("mineskin.org took too long".into()));
+                return Some(Outcome::Failed { why: "mineskin.org took too long".into(), retry_after: None });
             }
             job.pending = http::start(request(cfg, &job.choice, &job.stage, "")).ok();
             if job.pending.is_none() {
-                return Some(Outcome::Failed("request refused".into()));
+                return Some(Outcome::Failed { why: "request refused".into(), retry_after: None });
             }
         }
     }
     let resp = match job.pending.as_mut()?.poll()? {
         Ok(r) => r,
-        Err(e) => return Some(Outcome::Failed(e.chars().take(80).collect())),
+        Err(e) => return Some(Outcome::Failed { why: e.chars().take(80).collect(), retry_after: None }),
     };
     job.pending = None;
     let body = resp.text();
@@ -265,24 +346,41 @@ fn advance(cfg: &Config, job: &mut Job) -> Option<Outcome> {
         Stage::Id => match resp.status {
             200 => match store::profile_id(&body) {
                 Some(id) => {
+                    job.uuid = Some(id.clone());
                     job.stage = Stage::Profile;
                     job.pending = http::start(request(cfg, &job.choice, &job.stage, &id)).ok();
-                    if job.pending.is_none() { Some(Outcome::Failed("request refused".into())) } else { None }
+                    if job.pending.is_none() {
+                        Some(Outcome::Failed { why: "request refused".into(), retry_after: None })
+                    } else {
+                        None
+                    }
                 }
-                None => Some(Outcome::Failed("unreadable answer from Mojang".into())),
+                None => Some(Outcome::Failed { why: "unreadable answer from Mojang".into(), retry_after: None }),
             },
             204 | 404 => Some(Outcome::Missing),
-            429 => Some(Outcome::Failed("Mojang is busy (rate limit)".into())),
-            s => Some(Outcome::Failed(error_text(s, &body))),
+            429 => Some(Outcome::Failed { why: "Mojang is busy (rate limit)".into(), retry_after: parse_retry_after(&resp) }),
+            s => Some(Outcome::Failed { why: error_text(s, &body), retry_after: None }),
         },
         Stage::Profile => match resp.status {
             200 => match store::textures(&body) {
                 Some((v, s)) => Some(Outcome::Got(v, s)),
-                None => Some(Outcome::Failed("unreadable answer from Mojang".into())),
+                None => Some(Outcome::Failed { why: "unreadable answer from Mojang".into(), retry_after: None }),
             },
+            // MINEVATES PATCH: a cached uuid that 404s may be stale (name change/recycle); fall back to Stage::Id
+            204 | 404 if job.used_cached_uuid => {
+                job.used_cached_uuid = false;
+                job.uuid = None;
+                job.stage = Stage::Id;
+                job.pending = http::start(request(cfg, &job.choice, &job.stage, "")).ok();
+                if job.pending.is_none() {
+                    Some(Outcome::Failed { why: "request refused".into(), retry_after: None })
+                } else {
+                    None
+                }
+            }
             204 | 404 => Some(Outcome::Missing),
-            429 => Some(Outcome::Failed("Mojang is busy (rate limit)".into())),
-            s => Some(Outcome::Failed(error_text(s, &body))),
+            429 => Some(Outcome::Failed { why: "Mojang is busy (rate limit)".into(), retry_after: parse_retry_after(&resp) }),
+            s => Some(Outcome::Failed { why: error_text(s, &body), retry_after: None }),
         },
         Stage::Make | Stage::Wait(..) => {
             let left = if let Stage::Wait(_, _, left) = &job.stage { *left } else { MINESKIN_POLLS };
@@ -294,27 +392,29 @@ fn advance(cfg: &Config, job: &mut Job) -> Option<Outcome> {
                     job.stage = Stage::Wait(id, Instant::now() + MINESKIN_POLL, left - 1);
                     None
                 }
-                _ => Some(Outcome::Failed(error_text(resp.status, &body))),
+                _ => Some(Outcome::Failed { why: error_text(resp.status, &body), retry_after: None }),
             }
         }
     }
 }
 
-/// Put a skin on a player who is on the server; the respawn that shows it comes a little later.
+/// Queue a skin to be applied to a player once they finish `/login` and settle in the world.
 fn wear(st: &mut State, p: &Player, skin: &Cached) {
-    if p.get_skin().is_some_and(|s| s.value == skin.value) {
+    let name = p.get_name().to_ascii_lowercase();
+    // MINEVATES PATCH: drop any stale queued skin before early-returning if current skin already matches
+    st.refresh.retain(|(_, n, _)| *n != name);
+    // MINEVATES PATCH: compare decoded texture identity so Mojang timestamp churn never respawns (issue #120)
+    if p.get_skin().is_some_and(|s| store::same_texture(&s.value, &skin.value)) {
         return;
     }
-    p.set_skin(&skin_of(skin));
-    let name = p.get_name().to_ascii_lowercase();
-    if st.cfg.instant_refresh {
-        // Only a player who is in the world is respawned; one still logging in gets it with the first spawn
-        if let Some(joined) = st.joined.get(&name) {
-            let due = (st.tick + 2).max(joined + SETTLE_TICKS);
-            st.refresh.retain(|(_, n)| *n != name);
-            st.refresh.push((due, name));
-        }
-    }
+    let now = Instant::now();
+    // MINEVATES PATCH: apply skin changes in-game (set_skin + respawn) only after successful
+    // /login and the initial settle window (issue #120).
+    let due = match st.joined.get(&name).copied() {
+        Some(joined) => (now + Duration::from_millis(100)).max(joined + SETTLE),
+        None => now + SETTLE,
+    };
+    st.refresh.push((due, name, skin.clone()));
 }
 
 /// Respawn a player where they stand, so that everyone (they too) gets their profile again.
@@ -330,8 +430,24 @@ fn finish(st: &mut State, server: &Server, job: Job, outcome: Outcome) {
     match outcome {
         Outcome::Got(value, signature) => {
             st.fetched += 1;
-            let skin = Cached { value, signature, missing: false, at: now };
-            st.store.put(&job.key, skin.clone());
+            st.backoff.remove(&job.key);
+            if matches!(job.choice, Choice::Name { .. }) {
+                st.last_checked.insert(job.key.clone(), now);
+            }
+            // MINEVATES PATCH: always persist Choice::Url refreshes so c.at resets for cache-hours;
+            // for Choice::Name, only mark cache_dirty when texture or uuid/uuid_at actually changed.
+            let prev = st.store.cache.get(&job.key);
+            let same_tex = prev.is_some_and(|p| !p.missing && !p.value.is_empty() && store::same_texture(&p.value, &value));
+            let (uuid, uuid_at) = match &job.uuid {
+                Some(id) if job.used_cached_uuid && prev.is_some_and(|p| p.uuid == *id) => (id.clone(), prev.map_or(now, |p| p.uuid_at)),
+                Some(id) => (id.clone(), now),
+                None => (String::new(), 0),
+            };
+            let uuid_changed = !uuid.is_empty() && prev.is_none_or(|p| p.uuid != uuid || p.uuid_at != uuid_at);
+            let skin = Cached { value, signature, uuid, uuid_at, missing: false, at: now };
+            if !same_tex || uuid_changed || matches!(job.choice, Choice::Url { .. }) {
+                st.store.put(&job.key, skin.clone());
+            }
             for name in &job.wearers {
                 // Still what they should wear? (a second /skin may have come meanwhile)
                 let wanted = st.store.choice(name).cloned().or_else(|| own(&st.cfg, name));
@@ -354,6 +470,8 @@ fn finish(st: &mut State, server: &Server, job: Job, outcome: Outcome) {
             }
         }
         Outcome::Missing => {
+            st.backoff.remove(&job.key);
+            st.last_checked.remove(&job.key);
             st.store.put(&job.key, Cached { missing: true, at: now, ..Default::default() });
             for t in &job.tell {
                 say(server, &t.who, &msg(th, &format!("&cไม่มีบัญชี Minecraft ชื่อ &f{label}"), &format!("&cNao existe conta do Minecraft com o nome &f{label}")));
@@ -367,8 +485,15 @@ fn finish(st: &mut State, server: &Server, job: Job, outcome: Outcome) {
                 }
             }
         }
-        Outcome::Failed(why) => {
+        Outcome::Failed { why, retry_after } => {
             st.failed += 1;
+            // MINEVATES PATCH: exponential backoff per key (and global cooldown on HTTP 429)
+            let fails = st.backoff.get(&job.key).map_or(0, |(f, _)| *f);
+            let delay = retry_after.unwrap_or_else(|| (BACKOFF_BASE_SECS << fails.min(3)).min(BACKOFF_MAX_SECS));
+            st.backoff.insert(job.key.clone(), (fails.saturating_add(1), now + delay));
+            if retry_after.is_some() && matches!(job.choice, Choice::Name { .. }) {
+                st.mojang_backoff_until = st.mojang_backoff_until.max(now + delay);
+            }
             c::log_info(&format!("could not fetch the skin {label}: {why}"));
             for t in &job.tell {
                 say(server, &t.who, &msg(th, &format!("&cหา skin &f{label} &cไม่สำเร็จ &7({why}) ลองใหม่อีกครั้งในอีกสักครู่"), &format!("&cNao foi possivel buscar a skin &f{label} &7({why}); tente de novo daqui a pouco")));
@@ -380,7 +505,6 @@ fn finish(st: &mut State, server: &Server, job: Job, outcome: Outcome) {
 fn on_tick(server: Server) {
     let Some(mut guard) = try_lock() else { return };
     let Some(st) = guard.as_mut() else { return };
-    st.tick += 2;
     let mut i = 0;
     while i < st.jobs.len() {
         match advance(&st.cfg, &mut st.jobs[i]) {
@@ -391,23 +515,43 @@ fn on_tick(server: Server) {
             None => i += 1,
         }
     }
+    let unix = c::now_secs();
     while st.jobs.len() < MAX_JOBS {
-        let Some((choice, wearer, tell)) = st.queue.pop_front() else { break };
-        fetch(st, choice, wearer, tell);
+        let Some(q) = st.queue.pop_front() else { break };
+        if q.tell.is_empty() {
+            let mojang_paused = matches!(q.choice, Choice::Name { .. }) && unix < st.mojang_backoff_until;
+            if mojang_paused || st.backoff.get(&q.key).is_some_and(|(_, until)| unix < *until) {
+                continue;
+            }
+        }
+        start_job(st, q, unix);
     }
+    let now = Instant::now();
     if !st.refresh.is_empty() {
-        let tick = st.tick;
-        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut st.refresh).into_iter().partition(|(at, _)| *at <= tick);
-        st.refresh = later;
-        for (_, name) in due {
-            if let Some(p) = server.get_player_by_name(&name) {
+        let (due, mut later): (Vec<_>, Vec<_>) = std::mem::take(&mut st.refresh).into_iter().partition(|(at, _, _)| *at <= now);
+        for (at, name, skin) in due {
+            let Some(p) = server.get_player_by_name(&name) else { continue };
+            // MINEVATES PATCH: apply skin in-game only after successful /login (issue #120)
+            if c::awaiting_login(&p) {
+                later.push((at, name, skin));
+                continue;
+            }
+            if p.get_skin().is_some_and(|s| store::same_texture(&s.value, &skin.value)) {
+                continue;
+            }
+            p.set_skin(&skin_of(&skin));
+            if st.cfg.instant_refresh {
                 respawn(&p);
             }
         }
+        st.refresh = later;
     }
-    if st.tick % 200 == 0 {
-        let now = c::now_secs();
-        st.cooldown.retain(|_, until| *until > now);
+    if now.duration_since(st.last_flush) >= FLUSH_INTERVAL {
+        st.last_flush = now;
+        st.cooldown.retain(|_, until| *until > unix);
+        // MINEVATES PATCH: keep failure counts briefly past `until` so exponential backoff can escalate
+        st.backoff.retain(|_, (_, until)| unix.saturating_sub(*until) < BACKOFF_MAX_SECS * 2);
+        st.last_checked.retain(|_, at| unix.saturating_sub(*at) < store::NAME_REFRESH_SECS * 10);
         if !st.store.flush(&c::data_path("")) {
             c::log_info("could not write plugins/data/skins");
         }
@@ -423,10 +567,13 @@ impl EventHandler<PlayerLoginEvent> for OnLogin {
         let Some(mut guard) = try_lock() else { return e };
         let Some(st) = guard.as_mut() else { return e };
         let name = e.player.get_name();
-        // An online-mode server already gave the player their real, signed skin: only a skin
-        // that was chosen with /skin goes over it
+        let lower = name.to_ascii_lowercase();
+        st.skipped.remove(&lower);
+        // MINEVATES PATCH: Bedrock (online_mode = true) and already-signed Java skins are left untouched
+        // unless the player chose a skin with /skin; remember skipped players for OnJoin.
         let signed = e.player.get_skin().is_some_and(|s| s.signature.is_some_and(|x| !x.is_empty()));
-        if signed && st.store.choice(&name).is_none() {
+        if (e.player.as_bedrock().is_some() || signed) && st.store.choice(&name).is_none() {
+            st.skipped.insert(lower);
             return e;
         }
         if let Some(skin) = resolve(st, &name, None) {
@@ -440,8 +587,35 @@ struct OnJoin;
 impl EventHandler<PlayerJoinEvent> for OnJoin {
     fn handle(&self, _server: Server, e: Data<PlayerJoinEvent>) -> Data<PlayerJoinEvent> {
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
-            let tick = st.tick;
-            st.joined.insert(e.player.get_name().to_ascii_lowercase(), tick);
+            let name = e.player.get_name();
+            let lower = name.to_ascii_lowercase();
+            st.joined.insert(lower.clone(), Instant::now());
+            // MINEVATES PATCH: if a fetch finished between OnLogin and OnJoin, apply it now without starting a new fetch;
+            // honor `skipped` from OnLogin (handles Bedrock, online_mode, and signed proxy skins uniformly).
+            if !st.skipped.contains(&lower) {
+                let chosen = st.store.choice(&name).cloned();
+                let wanted = chosen
+                    .clone()
+                    .or_else(|| own(&st.cfg, &name))
+                    .or_else(|| store::pick_default(&st.cfg.default_skins, &name).map(|s| Choice::Name { skin: s.to_owned() }));
+                if let Some(choice) = wanted {
+                    let unix = c::now_secs();
+                    let cached = match st.store.cache.get(&choice.key()) {
+                        Some(c) if !c.missing && !c.value.is_empty() => Some(c.clone()),
+                        Some(c) if c.missing && chosen.is_none() && unix.saturating_sub(c.at) < store::MISSING_SECS => {
+                            store::pick_default(&st.cfg.default_skins, &name)
+                                .map(|s| Choice::Name { skin: s.to_owned() })
+                                .and_then(|fb| st.store.cache.get(&fb.key()))
+                                .filter(|c| !c.missing && !c.value.is_empty())
+                                .cloned()
+                        }
+                        _ => None,
+                    };
+                    if let Some(skin) = cached {
+                        wear(st, &e.player, &skin);
+                    }
+                }
+            }
         }
         e
     }
@@ -453,7 +627,8 @@ impl EventHandler<PlayerLeaveEvent> for OnLeave {
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
             let name = e.player.get_name().to_ascii_lowercase();
             st.joined.remove(&name);
-            st.refresh.retain(|(_, n)| *n != name);
+            st.skipped.remove(&name);
+            st.refresh.retain(|(_, n, _)| *n != name);
         }
         e
     }
@@ -564,6 +739,7 @@ impl CommandHandler for Cmd {
                             reply(msg(th, &format!("&cเซิร์ฟนี้ไม่ให้ใช้ skin &f{skin}"), &format!("&cA skin &f{skin} &cnao e permitida aqui")));
                             return Ok(0);
                         }
+                        st.skipped.remove(&key);
                         st.store.choose(&target, Some(Choice::Name { skin: skin.to_ascii_lowercase() }));
                     }
                     "url" => {
@@ -576,24 +752,43 @@ impl CommandHandler for Cmd {
                             return Ok(0);
                         };
                         let slim = rest.get(1).is_some_and(|v| v.eq_ignore_ascii_case("slim"));
+                        st.skipped.remove(&key);
                         st.store.choose(&target, Some(Choice::Url { url: url.clone(), slim }));
                     }
-                    "clear" => st.store.choose(&target, None),
+                    "clear" => {
+                        st.refresh.retain(|(_, n, _)| *n != key);
+                        st.store.choose(&target, None);
+                    }
                     // update: forget what is kept for the skin they wear, so that it is fetched again
                     _ => {
                         if let Some(choice) = st.store.choice(&target).cloned().or_else(|| own(&st.cfg, &target)) {
-                            if st.store.cache.remove(&choice.key()).is_some() {
+                            let ckey = choice.key();
+                            // MINEVATES PATCH: clear in-memory cooldown and backoff so /skin update always refetches
+                            st.last_checked.remove(&ckey);
+                            st.backoff.remove(&ckey);
+                            if st.store.cache.remove(&ckey).is_some() {
                                 st.store.cache_dirty = true;
                             }
                         }
                     }
                 }
-                st.store.flush(&c::data_path(""));
+                // MINEVATES PATCH: avoid serializing cache.json inside /skin command (issue #95 / #120)
+                st.store.flush_players(&c::data_path(""));
                 let label: String = st.store.choice(&target).map(|c| c.label().chars().take(60).collect()).unwrap_or_default();
-                let before = st.jobs.len() + st.queue.len();
-                let skin = resolve(st, &target, Some(tell));
-                let fetching = st.jobs.len() + st.queue.len() > before || st.jobs.iter().any(|j| j.wearers.iter().any(|x| x.eq_ignore_ascii_case(&target)));
                 let online = server.get_player_by_name(&target);
+                // MINEVATES PATCH: do not fetch a homonymous Mojang account when a Bedrock player runs /skin clear
+                let skip_bedrock_clear = sub == "clear" && online.as_ref().is_some_and(|p| p.as_bedrock().is_some());
+                let (skin, fetching) = if skip_bedrock_clear {
+                    st.skipped.insert(key.clone());
+                    (None, false)
+                } else {
+                    let before = st.jobs.len() + st.queue.len();
+                    let skin = resolve(st, &target, Some(tell));
+                    let fetching = st.jobs.len() + st.queue.len() > before
+                        || st.jobs.iter().any(|j| j.wearers.iter().any(|x| x.eq_ignore_ascii_case(&target)))
+                        || st.queue.iter().any(|q| q.wearers.iter().any(|x| x.eq_ignore_ascii_case(&target)));
+                    (skin, fetching)
+                };
                 if let (Some(skin), Some(p)) = (&skin, &online) {
                     wear(st, p, skin);
                 }
@@ -645,7 +840,22 @@ impl Plugin for Skins {
         c::init_data_dir(context.get_data_folder());
         let cfg = load();
         let store = Store::open(&c::data_path(""));
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, store, tick: 0, jobs: Vec::new(), queue: VecDeque::new(), cooldown: HashMap::new(), joined: HashMap::new(), refresh: Vec::new(), fetched: 0, failed: 0 });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
+            cfg,
+            store,
+            last_flush: Instant::now(),
+            jobs: Vec::new(),
+            queue: VecDeque::new(),
+            cooldown: HashMap::new(),
+            last_checked: HashMap::new(),
+            backoff: HashMap::new(),
+            mojang_backoff_until: 0,
+            joined: HashMap::new(),
+            skipped: HashSet::new(),
+            refresh: Vec::new(),
+            fetched: 0,
+            failed: 0,
+        });
         // The panel reads this to tell "loaded" from "installed, waiting for a restart"
         c::save_json("status.json", &serde_json::json!({ "version": VERSION, "loaded_at": c::now_secs() }));
         let _ = context.register_permission(&Permission { node: format!("{NS}:command"), description: "Skins".into(), default: PermissionDefault::Allow, children: vec![] });
@@ -659,7 +869,8 @@ impl Plugin for Skins {
         context.register_event_handler(OnLogin, EventPriority::Normal, true)?;
         context.register_event_handler(OnJoin, EventPriority::Normal, false)?;
         context.register_event_handler(OnLeave, EventPriority::Normal, false)?;
-        pumpkin_plugin_api::scheduler::schedule_repeating_task(2, 2, on_tick);
+        // MINEVATES PATCH: poll every 10 ticks (500 ms) instead of 2 ticks to cut idle WASM lock contention (#95)
+        pumpkin_plugin_api::scheduler::schedule_repeating_task(10, 10, on_tick);
         Ok(())
     }
 

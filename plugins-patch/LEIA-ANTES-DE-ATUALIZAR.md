@@ -262,6 +262,21 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   no handler, por `event_dimension` do `common`); num Pumpkin sem ele, os plugins fazem como
   antes (protegem em todos os mundos). No overworld nada muda. Teste: `tests/bots/explosao-mundo.sh`.
 
+- `skins`: ao entrar ou usar `/skin <nick>`, rebusca a skin da conta na Mojang no máximo uma vez por
+  minuto (`last_checked` em memória), reaproveita o `uuid` por 24 h (corta de 2 para 1 chamada na
+  maioria dos logins, renovando `uuid_at` a cada 24 h e com validação 32-hex), mantém o cache
+  negativo de 6 h para nicks inexistentes (`MISSING_SECS`) e deixa `cache-hours` só para skins de
+  link (`/skin url`), sempre regravando `at` ao rebuscar URL para não entrar em loop após vencer.
+  Compara a textura decodificada (ignora o `timestamp` da Mojang) e, para contas, só marca
+  `cache_dirty` quando a textura ou o `uuid`/`uuid_at` mudam, sem regravar `cache.json` dentro dos
+  comandos. Deduplica a fila, aplica backoff exponencial em falhas (com janela de retenção para
+  escalar de 60 s até 300 s e `Retry-After` em `429`), pula Bedrock (inclusive no `/skin clear`) e
+  skins assinadas prévias sem escolha explícita, roda o `on_tick` a cada 10 ticks, corrige a corrida
+  entre `OnLogin` e `OnJoin` e só aplica a troca no jogo (`set_skin` e `respawn`) depois do `/login`
+  concluído (`!awaiting_login`), limpando qualquer troca pendente antes de retornar em `wear` (issue
+  #120). A limitação do Pumpkin para o próprio jogador ver a skin nova na mesma entrada (e o efeito
+  do patch `0076`) fica fora desta mudança de plugin.
+
 O `basics` oficial não pergunta ao `clans` qual é a tag, e o `clans` oficial
 não tem cor de tag.
 
@@ -290,7 +305,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `rewards-0.10.1-minevates.wasm`
   sha256 `6711ac04b65c51a459b159360f5c0f0a95d88fa424ee842b9316475efe7712cd`
 - `skins-0.10.1-minevates.wasm`
-  sha256 `987ef39c9cce52cb014c00970de271435d86cdd25337982624293094eb5f3bee`
+  sha256 `308c596041db95ad5726b479b8540edfa5dedd23f7df03b5e77c3d7d1434a46d`
 
 Na pasta `plugins/` do servidor fica um backup de cada plugin: o anterior à
 última mudança (`<plugin>.wasm.bak-antes-…`) ou, nos que só foram traduzidos, o

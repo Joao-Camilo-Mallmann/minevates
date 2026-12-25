@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 pub const MAX_CACHE: usize = 4000;
 /// A name that is not an account is asked about again after this long.
 pub const MISSING_SECS: u64 = 6 * 3600;
+// MINEVATES PATCH: account skins recheck at most once per minute (issue #120) and reuse their
+// resolved profile id for 24 h so most logins need only one Mojang HTTP request instead of two.
+pub const NAME_REFRESH_SECS: u64 = 60;
+pub const UUID_KEEP_SECS: u64 = 24 * 3600;
 
 /// What a player wants to look like.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +51,11 @@ impl Choice {
     }
 }
 
+// MINEVATES PATCH: keep optional serde fields small and backwards-compatible with old cache.json
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// Signed textures of a skin, or the note that there is no such account.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cached {
@@ -54,6 +63,11 @@ pub struct Cached {
     pub value: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signature: String,
+    // MINEVATES PATCH: cache resolved Mojang profile id (issue #120) to skip Stage::Id for 24 h
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uuid: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uuid_at: u64,
     /// The name is not a Mojang account.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
@@ -110,12 +124,18 @@ impl Store {
         store
     }
 
-    pub fn flush(&mut self, dir: &Path) -> bool {
-        let mut ok = true;
-        if self.players_dirty {
-            self.players_dirty = false;
-            ok &= serde_json::to_vec_pretty(&self.players).is_ok_and(|b| write_atomic(&dir.join("players.json"), &b).is_ok());
+    // MINEVATES PATCH: flush only players.json inside /skin commands so cache.json serialization
+    // never stalls the shared WASM plugin lock (issue #95 / #120).
+    pub fn flush_players(&mut self, dir: &Path) -> bool {
+        if !self.players_dirty {
+            return true;
         }
+        self.players_dirty = false;
+        serde_json::to_vec_pretty(&self.players).is_ok_and(|b| write_atomic(&dir.join("players.json"), &b).is_ok())
+    }
+
+    pub fn flush(&mut self, dir: &Path) -> bool {
+        let mut ok = self.flush_players(dir);
         if self.cache_dirty {
             self.cache_dirty = false;
             ok &= serde_json::to_vec(&self.cache).is_ok_and(|b| write_atomic(&dir.join("cache.json"), &b).is_ok());
@@ -136,13 +156,25 @@ impl Store {
         self.players_dirty |= changed;
     }
 
-    pub fn lookup(&self, key: &str, now: u64, keep_secs: u64) -> Lookup<'_> {
+    // MINEVATES PATCH: accept an optional in-memory checked_at timestamp so unchanged rechecks
+    // do not need to rewrite cache.json just to bump `at` (issue #120).
+    pub fn lookup_with(&self, key: &str, now: u64, keep_secs: u64, checked_at: Option<u64>) -> Lookup<'_> {
         match self.cache.get(key) {
             Some(c) if c.missing && now.saturating_sub(c.at) < MISSING_SECS => Lookup::Missing,
-            Some(c) if !c.missing && !c.value.is_empty() && now.saturating_sub(c.at) < keep_secs => Lookup::Have(c),
-            Some(c) if !c.missing && !c.value.is_empty() => Lookup::Fetch { stale: Some(c) },
+            Some(c) if !c.missing && !c.value.is_empty() => {
+                let fresh_at = checked_at.map_or(c.at, |t| t.max(c.at));
+                if now.saturating_sub(fresh_at) < keep_secs {
+                    Lookup::Have(c)
+                } else {
+                    Lookup::Fetch { stale: Some(c) }
+                }
+            }
             _ => Lookup::Fetch { stale: None },
         }
+    }
+
+    pub fn lookup(&self, key: &str, now: u64, keep_secs: u64) -> Lookup<'_> {
+        self.lookup_with(key, now, keep_secs, None)
     }
 
     pub fn put(&mut self, key: &str, entry: Cached) {
@@ -172,11 +204,16 @@ pub fn pick_default<'a>(list: &'a [String], player: &str) -> Option<&'a str> {
     Some(&list[(h % list.len() as u64) as usize])
 }
 
+// MINEVATES PATCH: reuse 32-hex UUID check for cached uuid validation (issue #120)
+pub fn valid_uuid(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// The account id in Mojang's answer to a name lookup (`{"id":"069a79f4…","name":"Notch"}`).
 pub fn profile_id(body: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let id = v.get("id")?.as_str()?;
-    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| id.to_ascii_lowercase())
+    valid_uuid(id).then(|| id.to_ascii_lowercase())
 }
 
 /// Signed textures anywhere in an answer: the first object that has a `value` and a `signature`
@@ -206,6 +243,70 @@ fn looks_base64(s: &str, max: usize) -> bool {
     s.len() >= 40 && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
+// MINEVATES PATCH: compare Mojang skins by decoded texture URL/model/cape instead of raw base64,
+// because Mojang embeds a timestamp in the payload (issue #120). Matches `plugins/models/src/bbmodel.rs`.
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in text.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b'\n' | b'\r' | b' ' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TextureKey {
+    pub skin_url: Option<String>,
+    pub skin_model: Option<String>,
+    pub cape_url: Option<String>,
+}
+
+pub fn texture_key(value: &str) -> Option<TextureKey> {
+    let bytes = decode_base64(value)?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let textures = v.get("textures")?.as_object()?;
+    let skin = textures.get("SKIN");
+    let skin_url = skin.and_then(|s| s.get("url")).and_then(|u| u.as_str()).map(str::to_owned);
+    let skin_model = skin_url.as_ref().map(|_| {
+        skin.and_then(|s| s.get("metadata"))
+            .and_then(|m| m.get("model"))
+            .and_then(|m| m.as_str())
+            .unwrap_or("classic")
+            .to_ascii_lowercase()
+    });
+    let cape_url = textures
+        .get("CAPE")
+        .and_then(|c| c.get("url"))
+        .and_then(|u| u.as_str())
+        .map(str::to_owned);
+    Some(TextureKey { skin_url, skin_model, cape_url })
+}
+
+pub fn same_texture(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (texture_key(a), texture_key(b)) {
+        (Some(ka), Some(kb)) => ka == kb,
+        _ => false,
+    }
+}
+
 /// The id of a MineSkin job that is still being made (`{"job":{"id":"…","status":"waiting"}}`).
 pub fn job_id(body: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
@@ -224,6 +325,22 @@ mod tests {
         dir
     }
 
+    fn encode_base64(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = chunk.get(1).copied().map_or(0, u32::from);
+            let b2 = chunk.get(2).copied().map_or(0, u32::from);
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+        }
+        out
+    }
+
     const VALUE: &str = "ewogICJ0aW1lc3RhbXAiIDogMTc5MDAwMDAwMDAwMCwKICAicHJvZmlsZUlkIiA6ICIwNjlhNzlmNDQ0ZTk0NzI2YTViZWZjYTkwZTM4YWFmNSIKfQ==";
     const SIG: &str = "bXkgc2lnbmF0dXJlIGlzIGxvbmcgZW5vdWdoIHRvIGxvb2sgbGlrZSBvbmUgYW5kIHRoZW4gc29tZQ==";
 
@@ -235,7 +352,7 @@ mod tests {
         s.choose("Bob", Some(Choice::Url { url: "https://x.com/a.png".into(), slim: true }));
         s.choose("Carol", Some(Choice::Name { skin: "jeb_".into() }));
         s.choose("carol", None);
-        s.put("name:notch", Cached { value: VALUE.into(), signature: SIG.into(), missing: false, at: 100 });
+        s.put("name:notch", Cached { value: VALUE.into(), signature: SIG.into(), missing: false, at: 100, ..Default::default() });
         s.put("name:nobody", Cached { missing: true, at: 100, ..Default::default() });
         assert!(s.flush(&dir));
         assert!(!s.players_dirty && !s.cache_dirty);
@@ -243,7 +360,7 @@ mod tests {
         assert_eq!(back.choice("ALICE"), Some(&Choice::Name { skin: "notch".into() }));
         assert_eq!(back.choice("bob").unwrap().key(), "url:slim|https://x.com/a.png");
         assert_eq!(back.choice("carol"), None);
-        assert_eq!(back.lookup("name:notch", 200, 1000), Lookup::Have(&Cached { value: VALUE.into(), signature: SIG.into(), missing: false, at: 100 }));
+        assert_eq!(back.lookup("name:notch", 200, 1000), Lookup::Have(&Cached { value: VALUE.into(), signature: SIG.into(), missing: false, at: 100, ..Default::default() }));
         // Too old: fetched again, the old one is worn meanwhile
         assert!(matches!(back.lookup("name:notch", 2000, 1000), Lookup::Fetch { stale: Some(_) }));
         assert_eq!(back.lookup("name:nobody", 200, 1000), Lookup::Missing);
@@ -264,7 +381,7 @@ mod tests {
     fn the_cache_is_bounded() {
         let mut s = Store::default();
         for i in 0..MAX_CACHE + 50 {
-            s.put(&format!("name:p{i}"), Cached { value: VALUE.into(), signature: SIG.into(), missing: false, at: i as u64 });
+            s.put(&format!("name:p{i}"), Cached { value: VALUE.into(), signature: SIG.into(), missing: false, at: i as u64, ..Default::default() });
         }
         assert!(s.cache.len() <= MAX_CACHE);
         assert!(!s.cache.contains_key("name:p0") && s.cache.contains_key(&format!("name:p{}", MAX_CACHE + 49)));
@@ -282,6 +399,8 @@ mod tests {
 
     #[test]
     fn answers_are_read() {
+        assert!(valid_uuid("069A79F444E94726A5BEFCA90E38AAF5"));
+        assert!(!valid_uuid("short") && !valid_uuid("069a79f444e94726a5befca90e38aaf5/../x"));
         assert_eq!(profile_id(r#"{"id":"069A79F444E94726A5BEFCA90E38AAF5","name":"Notch"}"#).as_deref(), Some("069a79f444e94726a5befca90e38aaf5"));
         for bad in ["", "{}", r#"{"id":"short"}"#, r#"{"id":"069a79f444e94726a5befca90e38aaf5/../x"}"#, "<html>"] {
             assert_eq!(profile_id(bad), None, "{bad}");
@@ -299,5 +418,88 @@ mod tests {
         assert_eq!(job_id(r#"{"success":true,"job":{"id":"abc-123","status":"waiting"}}"#).as_deref(), Some("abc-123"));
         assert_eq!(job_id(r#"{"job":{"id":"../x"}}"#), None);
         assert_eq!(job_id("{}"), None);
+    }
+
+    #[test]
+    fn same_texture_ignores_timestamp_and_signature() {
+        let classic_t1 = encode_base64(br#"{"timestamp":1000,"profileId":"a","textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/aaa"}}}"#);
+        let classic_t2 = encode_base64(br#"{"timestamp":2000,"profileId":"a","textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/aaa"}}}"#);
+        let classic_explicit = encode_base64(br#"{"timestamp":3000,"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/aaa","metadata":{"model":"classic"}}}}"#);
+        let slim = encode_base64(br#"{"timestamp":3000,"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/aaa","metadata":{"model":"slim"}}}}"#);
+        let other_skin = encode_base64(br#"{"timestamp":2000,"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/bbb"}}}"#);
+        let with_cape = encode_base64(br#"{"timestamp":2000,"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/aaa"},"CAPE":{"url":"http://textures.minecraft.net/texture/cape1"}}}"#);
+        let other_cape = encode_base64(br#"{"timestamp":2000,"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/aaa"},"CAPE":{"url":"http://textures.minecraft.net/texture/cape2"}}}"#);
+        let empty = encode_base64(br#"{"timestamp":1000,"textures":{}}"#);
+        let empty_t2 = encode_base64(br#"{"timestamp":2000,"textures":{}}"#);
+
+        assert!(same_texture(&classic_t1, &classic_t2));
+        assert!(same_texture(&classic_t1, &classic_explicit));
+        assert!(!same_texture(&classic_t1, &slim));
+        assert!(!same_texture(&classic_t1, &other_skin));
+        assert!(!same_texture(&classic_t1, &with_cape));
+        assert!(!same_texture(&with_cape, &other_cape));
+        assert!(same_texture(&empty, &empty_t2));
+        assert!(!same_texture(&empty, &classic_t1));
+        assert!(same_texture("not-base64***", "not-base64***"));
+        assert!(!same_texture("not-base64***", "other***"));
+        assert!(!same_texture(VALUE, &classic_t1));
+    }
+
+    #[test]
+    fn name_refresh_respects_cooldown_and_missing_cache() {
+        let mut s = Store::default();
+        s.put("name:notch", Cached { value: VALUE.into(), signature: SIG.into(), at: 100, ..Default::default() });
+        s.put("name:pirata", Cached { missing: true, at: 100, ..Default::default() });
+        s.put("url:classic|https://x.com/s.png", Cached { value: VALUE.into(), signature: SIG.into(), at: 100, ..Default::default() });
+
+        // Account recheck within 60 s reuses cache; past 60 s fetches with stale skin
+        assert!(matches!(s.lookup_with("name:notch", 159, NAME_REFRESH_SECS, None), Lookup::Have(_)));
+        assert!(matches!(s.lookup_with("name:notch", 160, NAME_REFRESH_SECS, None), Lookup::Fetch { stale: Some(_) }));
+        // In-memory checked_at extends freshness without rewriting cache.json
+        assert!(matches!(s.lookup_with("name:notch", 200, NAME_REFRESH_SECS, Some(180)), Lookup::Have(_)));
+        assert!(matches!(s.lookup_with("name:notch", 240, NAME_REFRESH_SECS, Some(180)), Lookup::Fetch { stale: Some(_) }));
+        // Missing (pirata) accounts stay cached for MISSING_SECS even with 60 s name refresh
+        assert_eq!(s.lookup_with("name:pirata", 100 + NAME_REFRESH_SECS + 10, NAME_REFRESH_SECS, None), Lookup::Missing);
+        assert_eq!(s.lookup_with("name:pirata", 100 + MISSING_SECS, NAME_REFRESH_SECS, None), Lookup::Fetch { stale: None });
+        // URL skins still follow cache-hours
+        assert!(matches!(s.lookup_with("url:classic|https://x.com/s.png", 100 + 3600, 720 * 3600, None), Lookup::Have(_)));
+    }
+
+    #[test]
+    fn cached_uuid_round_trips_and_old_cache_loads() {
+        let dir = temp("uuid");
+        // Old cache.json without uuid / uuid_at loads cleanly
+        std::fs::write(dir.join("cache.json"), format!(r#"{{"name:old":{{"value":"{VALUE}","signature":"{SIG}","at":50}}}}"#)).unwrap();
+        let mut s = Store::open(&dir);
+        let old = s.cache.get("name:old").unwrap();
+        assert_eq!(old.uuid, "");
+        assert_eq!(old.uuid_at, 0);
+
+        s.choose("Alice", Some(Choice::Name { skin: "notch".into() }));
+        s.put(
+            "name:notch",
+            Cached {
+                value: VALUE.into(),
+                signature: SIG.into(),
+                uuid: "069a79f444e94726a5befca90e38aaf5".into(),
+                uuid_at: 1234,
+                missing: false,
+                at: 1234,
+            },
+        );
+        // flush_players writes only players.json and leaves cache_dirty set
+        assert!(s.flush_players(&dir));
+        assert!(!s.players_dirty && s.cache_dirty);
+        assert!(dir.join("players.json").exists());
+        let after_players_only = Store::open(&dir);
+        assert!(!after_players_only.cache.contains_key("name:notch"));
+
+        // Full flush persists uuid and uuid_at
+        assert!(s.flush(&dir));
+        assert!(!s.cache_dirty);
+        let back = Store::open(&dir);
+        let notch = back.cache.get("name:notch").unwrap();
+        assert_eq!(notch.uuid, "069a79f444e94726a5befca90e38aaf5");
+        assert_eq!(notch.uuid_at, 1234);
     }
 }
