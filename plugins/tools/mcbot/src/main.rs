@@ -41,6 +41,7 @@
 //! `INFO <name> skin=<skin>` is every profile that arrives; `SHOWN <name> skin=<skin>` only the ones a
 //! real client keeps (the first of each player, until `UNSHOWN <name>` takes them off the list).
 //! `EFFECT <entity id> <effect id>` when a potion effect arrives, `RESPAWN` when the client starts over.
+//! `HEALTH <health> <food>` when the server sends the two bars.
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::mpsc;
@@ -777,6 +778,9 @@ fn main() {
                             println!("UNSHOWN {name}");
                         }
                     }
+                } else if id == cb::play::SET_HEALTH.0 {
+                    let h = r.take(4).map_or(-1.0, |b| f32::from_be_bytes(b.try_into().unwrap_or([0; 4])));
+                    println!("HEALTH {h} {}", r.varint().unwrap_or(-1));
                 } else if id == cb::play::RESPAWN.0 {
                     println!("RESPAWN");
                 } else if id == cb::play::UPDATE_MOB_EFFECT.0 {
