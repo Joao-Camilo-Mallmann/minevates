@@ -332,6 +332,22 @@ segurou a trava por mais que o tempo de calcular a senha do registro (cerca de 2
 mesmo com o blocklog acima de 16 MB, gravando pela fila. Testes de unidade em `espelho.rs`
 (cópia nos dois sentidos, fila em ordem, caminho para fora da pasta recusado).
 
+0090 (issue #120) a skin trocada aparece na hora para todos, também para o próprio jogador; as
+poções continuam na tela ao mudar de mundo, e o portal não enche mais a vida. O jogo guarda a
+primeira skin que recebe de cada jogador e ignora as seguintes até ele sair da lista (`putIfAbsent`
+em `ClientPacketListener.handlePlayerInfoUpdate`). Desde o 0076, que deixou o TAB igual em todos os
+mundos, mudar de mundo não tira mais ninguém da lista, e era isso que fazia a skin nova do plugin
+`skins` chegar: quem usava `/skin` continuava com a velha para todos que já estavam online. Agora o
+`set_skin` dos plugins tira o jogador da lista e põe de novo com a skin nova e o nome que ele tinha
+no TAB, em todos os mundos. O pacote de renascimento, usado nos portais e na troca de skin, também
+faz o jogo começar sem os efeitos de poção: o ícone sumia da tela por até 30 segundos (é de quanto
+em quanto tempo o servidor repete cada efeito) e o efeito continuava valendo. Como no jogo oficial
+(`PlayerList.sendActivePlayerEffects`, chamado por `ServerPlayer.teleport`), eles são mandados de
+novo. E o `send_world_info` punha a vida em 20 a cada mudança de mundo: atravessar um portal ou usar
+`/skin` curava a pessoa. Agora ele só manda a vida que ela tem; quem morre continua renascendo com a
+vida cheia. Testes com bots: `tests/bots/skin-nova.sh`, `tests/bots/skin-integridade.sh` e
+`tests/bots/pocao-outro-mundo.sh`; sem o 0090, os três falham.
+
 0089 o jogador para de usar um item quando troca de item na mão, como no jogo oficial. Quem
 segurava o botão direito comendo e passava para outro slot continuava comendo, e no fim da
 mordida o servidor gastava o item da mão (picareta, machado, barras de ferro...) no lugar da
