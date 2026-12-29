@@ -11,8 +11,8 @@ desde() { tail -n +$(($1 + 1)) "$L" | grep -q -- "$2"; }
 linha() { wc -l < "$L"; }
 barra() { espera 12 desde "$N" "BAR .*$1"; }
 
-bot Bob "wait 105; quit"
-bot Ana "wait 9; respawn; wait 7; look 90; wait 4; look 0; wait 4; look -90; wait 4; look 90; wait 75; quit"
+bot Bob "wait 110; quit"
+bot Ana "wait 9; respawn; wait 7; look 90; wait 4; look 0; wait 4; look -90; wait 4; look 90; wait 80; quit"
 c "gamemode survival Ana"; c "gamemode creative Bob"
 c "tp Ana 0.5 101 0.5"; c "tp Bob 40.5 101 4.5"; sleep 1
 c "fill -8 97 -8 52 100 8 minecraft:stone"; c "give Ana minecraft:dirt 5"; sleep 1
@@ -20,7 +20,7 @@ c "kill Ana"
 espera 15 grep -q RESPAWNING "$L"; sleep 1; N=$(linha)
 c "tp Ana 40.5 101 0.5"
 confere "ao renascer, o chat oferece esconder" espera 5 grep -q "CHAT.*leva ate o seu tumulo.*Esconder" "$L"
-confere "olhando para o tumulo: em frente" barra "↑.*40 blocos"
+confere "olhando para o tumulo: em frente" barra "↑.*40 blocos.*na sua altura"
 confere "olhando para o sul: a direita" barra "→"
 confere "de costas: atras" barra "↓.*atras de voce"
 confere "feixe: bloco falso no chao" espera 5 desde "$N" "^BLOCK 0 100 0 "
@@ -38,6 +38,8 @@ sleep 5; N=$(linha); c "tp Ana 4.5 101 0.5"
 confere "chegando perto, o feixe some" espera 5 desde "$N" "^BLOCK 0 100 0 1\$"
 N=$(linha); c "tp Ana 0.5 113 0.5"
 confere "em cima do tumulo: blocos abaixo" barra "blocos abaixo"
+N=$(linha); c "tp Ana 12.5 121 0.5"
+confere "de longe tambem diz quantos blocos abaixo" barra "12 blocos.*20 abaixo"
 N=$(linha); c "execute in minecraft:the_nether run tp Ana 0.5 120 0.5"
 confere "outro mundo: diz onde ele esta" barra "no mundo normal"
 N=$(linha); c "execute in minecraft:overworld run tp Ana 30.5 101 0.5"

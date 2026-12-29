@@ -179,7 +179,8 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   blocos ou quando o túmulo some. O dono continua recebendo tudo direto, cada
   item no espaço em que estava.
 - `graves`: seta e feixe até o túmulo (issue #194), no `src/guia.rs`. Quem morreu vê na
-  barra acima dos itens para que lado virar e a distância até o seu último túmulo; perto o
+  barra acima dos itens para que lado virar, a distância e quantos blocos
+  acima ou abaixo está o seu último túmulo; perto o
   bastante para o chunk estar carregado, um sinalizador falso (só o dono recebe, nenhum
   bloco do mundo muda) acende um feixe na superfície, acima do túmulo. O feixe some
   antes de o dono alcançar um bloco falso (uns 7 blocos do sinalizador). A seta para quando
@@ -378,7 +379,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `eventos-minevates.wasm`
   sha256 `274a3c44f91482c404982641e5309f7a1716c0364272c7688bf2ff38205fa960`
 - `graves-0.10.1-minevates.wasm`
-  sha256 `e2ce93f2933ba2f3e5d665a3c014f486b9e96b57162a142a4e167484f94ca3d3`
+  sha256 `c6e5f307a3025d14df36f0e3d01f583c30b926ca9ddaf930124c9fd6af8ef343`
 - `login-0.10.1-minevates.wasm`
   sha256 `3a5fb95d8f99250431c8cf912b2f0e026bf99156077dd93bcb80f8753ac01e4e`
 - `oldpvp-minevates.wasm`

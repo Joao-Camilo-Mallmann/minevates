@@ -208,8 +208,15 @@ pub fn seta(g: &Grave, pos: (f64, f64, f64), yaw: f32, min_y: i32, antes: Option
     let vazio = g.world == "minecraft:the_end" && g.y <= f64::from(min_y) + 1.0;
     if longe >= EM_CIMA {
         let d = direcao(yaw, dx, dz, antes);
-        let atras = if vazio { " &c(no fundo do mundo, cuidado)" } else if d == 4 { " &7(atras de voce)" } else { "" };
-        return (d, format!("&e&l{} &fSeu tumulo &7· &e{longe:.0} blocos{atras}", ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][d]));
+        // The light comes out on top of the hill or cave: the height tells who is below not to climb
+        let altura = match dy {
+            _ if vazio => " &c(no fundo do mundo, cuidado)".to_owned(),
+            d if d <= -2.0 => format!(" &7· &b{:.0} abaixo", -d),
+            d if d >= 2.0 => format!(" &7· &b{d:.0} acima"),
+            _ => " &7· &bna sua altura".to_owned(),
+        };
+        let atras = if d == 4 && !vazio { " &7(atras de voce)" } else { "" };
+        return (d, format!("&e&l{} &fSeu tumulo &7· &e{longe:.0} blocos{altura}{atras}", ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][d]));
     }
     if vazio && dy <= -2.0 {
         return (8, "&fSeu tumulo &7· &cno fundo do mundo, cuidado".to_owned());
@@ -292,7 +299,10 @@ mod minevates_guia_tests {
     #[test]
     fn o_que_a_barra_diz() {
         let g = tumulo(1, "ana", 0.0, 60.0, 0.0);
-        assert_eq!(seta(&g, (0.0, 60.0, 143.0), 180.0, -64, None).1, "&e&l↑ &fSeu tumulo &7· &e143 blocos");
+        assert_eq!(seta(&g, (0.0, 60.0, 143.0), 180.0, -64, None).1, "&e&l↑ &fSeu tumulo &7· &e143 blocos &7· &bna sua altura");
+        // From afar too: on top of the hill the grave is under, and below it
+        assert!(seta(&g, (0.0, 93.0, 40.0), 180.0, -64, None).1.ends_with("40 blocos &7· &b33 abaixo"));
+        assert!(seta(&g, (0.0, 10.0, 40.0), 180.0, -64, None).1.ends_with("40 blocos &7· &b50 acima"));
         assert!(seta(&g, (0.0, 60.0, 143.0), 0.0, -64, None).1.ends_with("(atras de voce)"));
         assert!(seta(&g, (0.5, 72.0, 0.5), 0.0, -64, None).1.contains("12 blocos abaixo"));
         assert!(seta(&g, (0.5, 50.0, 0.5), 0.0, -64, None).1.contains("10 blocos acima"));
