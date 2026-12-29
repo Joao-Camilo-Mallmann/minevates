@@ -178,6 +178,21 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   em cada túmulo (senão um item sairia duas vezes); a janela fecha a mais de 6
   blocos ou quando o túmulo some. O dono continua recebendo tudo direto, cada
   item no espaço em que estava.
+- `graves`: seta e feixe até o túmulo (issue #194), no `src/guia.rs`. Quem morreu vê na
+  barra acima dos itens para que lado virar e a distância até o seu último túmulo; perto o
+  bastante para o chunk estar carregado, um sinalizador falso (só o dono recebe, nenhum
+  bloco do mundo muda) acende um feixe na superfície, acima do túmulo. O feixe some
+  antes de o dono alcançar um bloco falso (uns 7 blocos do sinalizador). A seta para quando
+  o dono abre o túmulo (passa para o anterior, se houver) ou usa `/graves esconder`, e isso
+  fica no `graves.json` (`sem_guia`); o plugin anterior ignora esse campo, então dá para
+  voltar sem perder nada. No Nether e embaixo de um telhado largo de uma camada não há
+  feixe, só a seta. A barra é uma só para todos os plugins: a seta volta a cada 2 s (1 s perto do
+  túmulo) e pode cobrir um aviso do `claims`, do `clans` ou do `eventos` antes disso; com a
+  Pá de Terreno na mão, a barra é do `claims` e o feixe não muda, para não furar as linhas
+  do terreno (se a seta acabar com a pá na mão, até 4 blocos da linha somem da tela; guardar
+  e pegar a pá redesenha). **O deploy automático só troca o `.wasm`:** no
+  painel, o plugin grava `guia = false` no `plugins/data/graves/config.toml` ao subir. Para
+  ligar, troque por `guia = true` e rode `/graves reload`; `false` desliga tudo.
 - `eventos`: nosso. Eventos relâmpago sorteados (corrida do chat, febre do
   minério, drop em dobro; desde 12/12/2026 também pescaria, primeiro a chegar,
   encomenda, baú perdido e estrela cadente, fora do sorteio até `sorteio = true`
@@ -363,7 +378,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `eventos-minevates.wasm`
   sha256 `274a3c44f91482c404982641e5309f7a1716c0364272c7688bf2ff38205fa960`
 - `graves-0.10.1-minevates.wasm`
-  sha256 `1687af84ad9c8c395f298f950b8a5a43beec0f82b4555584754b36364d3f9e8d`
+  sha256 `e2ce93f2933ba2f3e5d665a3c014f486b9e96b57162a142a4e167484f94ca3d3`
 - `login-0.10.1-minevates.wasm`
   sha256 `3a5fb95d8f99250431c8cf912b2f0e026bf99156077dd93bcb80f8753ac01e4e`
 - `oldpvp-minevates.wasm`

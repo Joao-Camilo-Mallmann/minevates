@@ -5,4 +5,6 @@
 pub mod defs;
 
 #[cfg(target_family = "wasm")]
+mod guia;
+#[cfg(target_family = "wasm")]
 mod plugin;

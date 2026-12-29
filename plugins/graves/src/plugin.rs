@@ -24,6 +24,7 @@ use pumpkin_plugin_api::wit::pumpkin::plugin::event::EntityInteractionAction;
 use pumpkin_plugin_api::wit::pumpkin::plugin::world::Entity;
 use pumpkin_plugin_api::{BillboardMode, Context, EntityDisplayExt, EntityType, GameRule, GameRuleValue, ItemDisplayMode, ItemStack, Plugin, PluginMetadata, Server, register_plugin};
 
+use crate::guia::{self, Guia};
 use crate::defs::{self, CHEST, Config, FEET, Grave, HEAD, Kept, LEGS, MAX_ITEM, NS, OFF_HAND, Yard};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -38,16 +39,20 @@ struct Shown {
     hit: i32,
 }
 
-struct State {
-    cfg: Config,
-    yard: Yard,
+pub(crate) struct State {
+    pub(crate) cfg: Config,
+    pub(crate) yard: Yard,
     shown: HashMap<u64, Shown>,
     boxes: HashMap<i32, u64>,
     /// MINEVATES PATCH: (player, grave, tick clicked). Opened a few ticks later, see `OPEN_DELAY`.
     opens: Vec<(String, u64, u64)>,
-    tick: u64,
+    pub(crate) tick: u64,
     /// MINEVATES PATCH: a grave open in a window, by the player looking (key). One window per grave.
     janelas: HashMap<String, Janela>,
+    /// MINEVATES PATCH: who is being led to a grave now (`guia.rs`), by player (key).
+    pub(crate) guias: HashMap<String, Guia>,
+    /// MINEVATES PATCH: what each block state is to the beam. The answer never changes.
+    pub(crate) blocos: HashMap<u16, defs::Bloco>,
 }
 
 /// MINEVATES PATCH: someone else's grave shown as a chest: items are taken one by one, the rest
@@ -141,7 +146,7 @@ fn died(st: &mut State, p: &Player) {
         return;
     }
     st.yard.next_id += 1;
-    let grave = Grave { id: st.yard.next_id, owner: c::game::key(p), owner_name: p.get_name(), world: world.get_dimension(), x: pos.0, y: defs::grave_y(pos.1, world.get_min_y()), z: pos.2, made: c::now_secs(), items };
+    let grave = Grave { id: st.yard.next_id, owner: c::game::key(p), owner_name: p.get_name(), world: world.get_dimension(), x: pos.0, y: defs::grave_y(pos.1, world.get_min_y()), z: pos.2, made: c::now_secs(), items, sem_guia: false };
     st.yard.graves.push(grave.clone());
     if !save(st) {
         // Nothing is taken when it could not be written down: the game drops what it drops
@@ -235,12 +240,14 @@ fn open(st: &mut State, p: &Player, id: u64) {
     let Some(at) = st.yard.graves.iter().position(|g| g.id == id) else { return };
     let g = st.yard.graves[at].clone();
     if !g.may_open(&st.cfg, &c::game::key(p), admin, now) {
+        guia::esperar(st, p);
         let wait = (g.made + u64::from(st.cfg.public_minutes) * 60).saturating_sub(now);
         c::action_bar(p, &msg(th, &format!("&cหลุมศพของ {}{}", g.owner_name, if st.cfg.public_minutes > 0 { format!(" &7(เปิดได้ทุกคนในอีก {})", defs::span(th, wait)) } else { String::new() }), &format!("&cEste e o tumulo de {}{}", g.owner_name, if st.cfg.public_minutes > 0 { format!(" &7(qualquer um pode abrir em {})", defs::span(th, wait)) } else { String::new() })));
         return;
     }
     // MINEVATES PATCH: one window at a time on a grave, or an item could be taken twice
     if st.janelas.iter().any(|(k, j)| j.grave == id && *k != c::game::key(p)) {
+        guia::esperar(st, p);
         c::action_bar(p, &msg(th, "&cมีคนกำลังเปิดหลุมศพนี้อยู่", "&cAlguem esta mexendo neste tumulo agora, espere"));
         return;
     }
@@ -266,6 +273,8 @@ fn open(st: &mut State, p: &Player, id: u64) {
         c::tell(p, &msg(th, &format!("&aได้ของคืนครบ {} ชิ้น", moved.len()), &format!("&aTodos os {} item(ns) voltaram", moved.len())));
     } else {
         st.yard.graves[at].items = left.clone();
+        // MINEVATES PATCH: found: what did not fit is no reason to keep pointing here
+        st.yard.graves[at].sem_guia = true;
         c::tell(p, &msg(th, &format!("&6ได้คืน {} ชิ้น เหลือในหลุมศพ {} ชิ้น (กระเป๋าเต็ม)", moved.len(), left.len()), &format!("&6{} item(ns) de volta, {} ainda no tumulo (inventario cheio)", moved.len(), left.len())));
     }
     save(st);
@@ -389,6 +398,10 @@ fn on_tick(server: Server) {
         }
         look_around(st, &server);
     }
+    // After the graves that ran out are gone, or their owner would still be told to go there
+    if st.tick >= 40 && st.tick % guia::PASSO == 0 {
+        guia::on_tick(st, &server);
+    }
     if st.tick >= 40 && st.tick % 200 == 0 {
         sweep_orphans(st, &server);
     }
@@ -500,6 +513,21 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 None => vec![msg(th, "&cไม่มีหลุมศพที่เปิดได้ในระยะ 4 บล็อก", "&cNenhum tumulo que voce possa abrir a ate 4 blocos")],
             }
         }
+        // MINEVATES PATCH: the [Esconder] button of the guide
+        Some("esconder" | "hide") => {
+            let Some(p) = me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cSo dentro do jogo")] };
+            let k = c::game::key(&p);
+            let mut mudou = false;
+            for g in st.yard.graves.iter_mut().filter(|g| g.owner == k && !g.sem_guia) {
+                g.sem_guia = true;
+                mudou = true;
+            }
+            if !mudou {
+                return vec![msg(th, "&7ไม่มีลูกศรให้ซ่อน", "&7Nenhuma seta para esconder")];
+            }
+            save(st);
+            vec![msg(th, "&7ซ่อนลูกศรแล้ว ดูพิกัดได้ที่ &f/graves", "&7Seta escondida ate a proxima morte. As coordenadas continuam em &f/graves")]
+        }
         Some("tp") if admin => {
             let Some(p) = me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cSo dentro do jogo")] };
             let Some(g) = w.get(1).and_then(|n| n.trim_start_matches('#').parse::<u64>().ok()).and_then(|id| st.yard.graves.iter().find(|g| g.id == id)) else { return vec![msg(th, "&cไม่มีหลุมศพนี้", "&cEsse tumulo nao existe")] };
@@ -522,7 +550,7 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         }
         Some("version") => vec![format!("Graves {VERSION}")],
         _ => {
-            let mut out = vec![msg(th, "&f/graves &7หลุมศพของคุณ", "&f/graves &7seus tumulos &8| &f/graves abrir &7abre o tumulo mais perto")];
+            let mut out = vec![msg(th, "&f/graves &7หลุมศพของคุณ", "&f/graves &7seus tumulos &8| &f/graves abrir &7abre o tumulo mais perto &8| &f/graves esconder &7tira a seta")];
             if admin {
                 out.push(msg(th, "&f/graves list all &7| &ftp <เลข> &7| &fremove <เลข> &7| &freload &7| &fversion", "&f/graves list all &7| &ftp <n> &7| &fremove <n> &7| &freload &7| &fversion"));
             }
@@ -574,7 +602,7 @@ impl Plugin for Graves {
         let cfg = c::load_config::<Config>("config.toml").cleaned();
         let yard: Yard = c::load_json(FILE).unwrap_or_default();
         c::log_info(&format!("{} grave(s)", yard.graves.len()));
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, yard, shown: HashMap::new(), boxes: HashMap::new(), opens: Vec::new(), tick: 0, janelas: HashMap::new() });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, yard, shown: HashMap::new(), boxes: HashMap::new(), opens: Vec::new(), tick: 0, janelas: HashMap::new(), guias: HashMap::new(), blocos: HashMap::new() });
         let cmd = Command::new(&[NS.to_owned(), "grave".to_owned()], "Graves").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:use"));
         context.register_event_handler(OnDeath, EventPriority::Lowest, true)?;
@@ -586,11 +614,12 @@ impl Plugin for Graves {
         Ok(())
     }
 
-    fn on_unload(&self, _context: Context) -> Result<(), String> {
+    fn on_unload(&self, context: Context) -> Result<(), String> {
         c::mark_stopped();
         if let Ok(mut guard) = STATE.lock()
             && let Some(st) = guard.as_mut()
         {
+            guia::fim(st, &context.get_server());
             let ks: Vec<String> = st.janelas.keys().cloned().collect();
             for k in ks {
                 fechar(st, &k);
