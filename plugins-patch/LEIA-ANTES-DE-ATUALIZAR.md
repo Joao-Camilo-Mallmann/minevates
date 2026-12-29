@@ -184,7 +184,8 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   bastante para o chunk estar carregado, um sinalizador falso (só o dono recebe, nenhum
   bloco do mundo muda) acende um feixe na superfície, acima do túmulo. O feixe some
   antes de o dono alcançar um bloco falso (uns 7 blocos do sinalizador). A seta para quando
-  o dono abre o túmulo (passa para o anterior, se houver) ou usa `/graves esconder`, e isso
+  o dono abre o túmulo (passa para o anterior, se houver) ou usa `/tumulo esconder` (`/tumulo` é o
+  `/graves` em português, com as opções no Tab), e isso
   fica no `graves.json` (`sem_guia`); o plugin anterior ignora esse campo, então dá para
   voltar sem perder nada. No Nether e embaixo de um telhado largo de uma camada não há
   feixe, só a seta. A barra é uma só para todos os plugins: a seta volta a cada 2 s (1 s perto do
@@ -379,7 +380,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `eventos-minevates.wasm`
   sha256 `274a3c44f91482c404982641e5309f7a1716c0364272c7688bf2ff38205fa960`
 - `graves-0.10.1-minevates.wasm`
-  sha256 `c6e5f307a3025d14df36f0e3d01f583c30b926ca9ddaf930124c9fd6af8ef343`
+  sha256 `4db8b291f2b596b960be2d4748faa09a992a7e74deb5dde89d071a14c0b30a69`
 - `login-0.10.1-minevates.wasm`
   sha256 `3a5fb95d8f99250431c8cf912b2f0e026bf99156077dd93bcb80f8753ac01e4e`
 - `oldpvp-minevates.wasm`

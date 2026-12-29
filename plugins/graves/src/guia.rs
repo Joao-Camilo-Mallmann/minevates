@@ -89,7 +89,7 @@ pub(crate) fn fim(st: &mut State, server: &Server) {
 }
 
 fn avisar(p: &Player) {
-    let botao = c::color("&e[Esconder]").click_run_command("/graves esconder").hover_show_text(c::color("&7Tira a seta e o feixe"));
+    let botao = c::color("&e[Esconder]").click_run_command("/tumulo esconder").hover_show_text(c::color("&7Tira a seta e o feixe"));
     p.send_system_message(c::color("&8[&7Graves&8]&r &fA barra acima dos itens leva ate o seu tumulo. ").add_child(botao), false);
 }
 

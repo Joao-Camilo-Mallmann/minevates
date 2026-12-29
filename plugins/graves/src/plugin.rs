@@ -157,7 +157,7 @@ fn died(st: &mut State, p: &Player) {
     for k in &grave.items {
         write_slot(p, k.slot, None);
     }
-    c::tell(p, &msg(th, &format!("&fของของคุณอยู่ในหลุมศพที่ &e{:.0} {:.0} {:.0}", grave.x, grave.y, grave.z), &format!("&fSeus itens estao em um tumulo em &e{:.0} {:.0} {:.0}&f. Clique com o botao direito no cranio ou, perto dele, use &e/grave abrir", grave.x, grave.y, grave.z)));
+    c::tell(p, &msg(th, &format!("&fของของคุณอยู่ในหลุมศพที่ &e{:.0} {:.0} {:.0}", grave.x, grave.y, grave.z), &format!("&fSeus itens estao em um tumulo em &e{:.0} {:.0} {:.0}&f. Clique com o botao direito no cranio ou, perto dele, use &e/tumulo abrir", grave.x, grave.y, grave.z)));
     if let Some(left) = grave.left(&st.cfg, grave.made) {
         c::tell(p, &msg(th, &format!("&7หลุมศพอยู่ได้อีก {}", defs::span(th, left)), &format!("&7O tumulo dura mais {}", defs::span(th, left))));
     }
@@ -492,8 +492,14 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         None | Some("list") if !(admin && w.get(1).is_some_and(|a| a == "all")) => {
             let Some(p) = me else { return vec![msg(th, "&f/graves list all", "&f/graves list all")] };
             let k = c::game::key(&p);
-            let mine: Vec<String> = st.yard.graves.iter().filter(|g| g.owner == k).map(line).collect();
-            if mine.is_empty() { vec![msg(th, "&7คุณไม่มีหลุมศพ", "&7Voce nao tem tumulos")] } else { mine }
+            let mut mine: Vec<String> = st.yard.graves.iter().filter(|g| g.owner == k).map(line).collect();
+            if mine.is_empty() { vec![msg(th, "&7คุณไม่มีหลุมศพ", "&7Voce nao tem tumulos")] } else {
+                // MINEVATES PATCH: what to do with them
+                if !th {
+                    mine.push("&7Perto dele: &f/tumulo abrir &8| &7Tirar a seta: &f/tumulo esconder".to_owned());
+                }
+                mine
+            }
         }
         Some("list") => {
             let mut out = vec![msg(th, &format!("&fหลุมศพ {} หลุม", st.yard.graves.len()), &format!("&f{} tumulo(s)", st.yard.graves.len()))];
@@ -526,7 +532,7 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 return vec![msg(th, "&7ไม่มีลูกศรให้ซ่อน", "&7Nenhuma seta para esconder")];
             }
             save(st);
-            vec![msg(th, "&7ซ่อนลูกศรแล้ว ดูพิกัดได้ที่ &f/graves", "&7Seta escondida ate a proxima morte. As coordenadas continuam em &f/graves")]
+            vec![msg(th, "&7ซ่อนลูกศรแล้ว ดูพิกัดได้ที่ &f/graves", "&7Seta escondida ate a proxima morte. As coordenadas continuam em &f/tumulo")]
         }
         Some("tp") if admin => {
             let Some(p) = me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cSo dentro do jogo")] };
@@ -550,7 +556,7 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         }
         Some("version") => vec![format!("Graves {VERSION}")],
         _ => {
-            let mut out = vec![msg(th, "&f/graves &7หลุมศพของคุณ", "&f/graves &7seus tumulos &8| &f/graves abrir &7abre o tumulo mais perto &8| &f/graves esconder &7tira a seta")];
+            let mut out = vec![msg(th, "&f/graves &7หลุมศพของคุณ", "&f/tumulo &7onde estao os seus tumulos\n&f/tumulo abrir &7pega os itens do tumulo a ate 4 blocos\n&f/tumulo esconder &7tira a seta e o feixe")];
             if admin {
                 out.push(msg(th, "&f/graves list all &7| &ftp <เลข> &7| &fremove <เลข> &7| &freload &7| &fversion", "&f/graves list all &7| &ftp <n> &7| &fremove <n> &7| &freload &7| &fversion"));
             }
@@ -559,10 +565,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
     }
 }
 
-struct Cmd;
+/// MINEVATES PATCH: the word already picked by Tab, or free text.
+struct Cmd(Option<&'static str>);
 impl CommandHandler for Cmd {
     fn handle(&self, sender: CommandSender, server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
-        let w = c::words(&args, "args");
+        let w = self.0.map_or_else(|| c::words(&args, "args"), |fixo| vec![fixo.to_owned()]);
         let lines = {
             let Some(mut guard) = try_lock() else { return Ok(0) };
             let Some(st) = guard.as_mut() else { return Ok(0) };
@@ -603,7 +610,12 @@ impl Plugin for Graves {
         let yard: Yard = c::load_json(FILE).unwrap_or_default();
         c::log_info(&format!("{} grave(s)", yard.graves.len()));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, yard, shown: HashMap::new(), boxes: HashMap::new(), opens: Vec::new(), tick: 0, janelas: HashMap::new(), guias: HashMap::new(), blocos: HashMap::new() });
-        let cmd = Command::new(&[NS.to_owned(), "grave".to_owned()], "Graves").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
+        // MINEVATES PATCH: `/tumulo`, and literals for Tab as in `claims` (no `.suggest()`: it panics Pumpkin on TTY consoles)
+        let mut cmd = Command::new(&[NS.to_owned(), "grave".to_owned(), "tumulo".to_owned()], "Seus tumulos. Use /tumulo ajuda").execute(Cmd(None));
+        for lit in ["abrir", "esconder", "ajuda"] {
+            cmd = cmd.then(CommandNode::literal(lit).execute(Cmd(Some(lit))));
+        }
+        let cmd = cmd.then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd(None)));
         context.register_command(cmd, &format!("{NS}:use"));
         context.register_event_handler(OnDeath, EventPriority::Lowest, true)?;
         context.register_event_handler(OnClick, EventPriority::Normal, true)?;

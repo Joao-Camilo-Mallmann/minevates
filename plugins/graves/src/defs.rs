@@ -215,7 +215,7 @@ pub fn seta(g: &Grave, pos: (f64, f64, f64), yaw: f32, min_y: i32, antes: Option
             d if d >= 2.0 => format!(" &7· &b{d:.0} acima"),
             _ => " &7· &bna sua altura".to_owned(),
         };
-        let atras = if d == 4 && !vazio { " &7(atras de voce)" } else { "" };
+        let atras = if d == 4 { " &7(atras de voce)" } else { "" };
         return (d, format!("&e&l{} &fSeu tumulo &7· &e{longe:.0} blocos{altura}{atras}", ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][d]));
     }
     if vazio && dy <= -2.0 {
@@ -313,6 +313,7 @@ mod minevates_guia_tests {
         let t = seta(&g, (0.5, 60.0, 0.5), 0.0, 0, None).1;
         assert!(t.contains("cuidado") && !t.contains("abaixo"), "{t}");
         assert!(seta(&g, (50.0, 60.0, 0.0), 90.0, 0, None).1.contains("50 blocos &c(no fundo do mundo, cuidado)"));
+        assert!(seta(&g, (50.0, 60.0, 0.0), -90.0, 0, None).1.ends_with("(atras de voce)"), "a bare down arrow reads as go down");
         // On the bedrock floor of the overworld there is ground: how far down is told
         let g = tumulo(1, "ana", 0.0, grave_y(-63.0, -64), 0.0);
         assert!(seta(&g, (0.5, 57.0, 0.5), 0.0, -64, None).1.contains("120 blocos abaixo"));
