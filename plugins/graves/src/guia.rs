@@ -60,6 +60,8 @@ pub(crate) fn on_tick(st: &mut State, server: &Server) {
         if p.get_health() <= 0.0 || c::awaiting_login(&p) {
             if let Some(mut s) = velho {
                 limpar_feixe(&mut s, &p);
+                // Kept: the same grave is not announced again after a death that made no new one
+                guias.insert(k, s);
             }
             continue;
         }

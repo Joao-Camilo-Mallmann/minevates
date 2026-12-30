@@ -192,7 +192,11 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   túmulo) e pode cobrir um aviso do `claims`, do `clans` ou do `eventos` antes disso; com a
   Pá de Terreno na mão, a barra é do `claims` e o feixe não muda, para não furar as linhas
   do terreno (se a seta acabar com a pá na mão, até 4 blocos da linha somem da tela; guardar
-  e pegar a pá redesenha). **O deploy automático só troca o `.wasm`:** no
+  e pegar a pá redesenha). Com `/claim ver` ligado, ou logo depois de criar o terreno, o feixe
+  em cima da divisa também some com até 4 blocos da linha ao apagar; afastar-se e voltar
+  redesenha. Quando o tempo do túmulo acaba, o dono recebe uma mensagem. Quem clica no
+  crânio e morre antes de ele abrir (1 s) não perde mais os itens: eles ficam no
+  túmulo. **O deploy automático só troca o `.wasm`:** no
   painel, o plugin grava `guia = false` no `plugins/data/graves/config.toml` ao subir. Para
   ligar, troque por `guia = true` e rode `/graves reload`; `false` desliga tudo.
 - `eventos`: nosso. Eventos relâmpago sorteados (corrida do chat, febre do
@@ -380,7 +384,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `eventos-minevates.wasm`
   sha256 `274a3c44f91482c404982641e5309f7a1716c0364272c7688bf2ff38205fa960`
 - `graves-0.10.1-minevates.wasm`
-  sha256 `4db8b291f2b596b960be2d4748faa09a992a7e74deb5dde89d071a14c0b30a69`
+  sha256 `9d7b514a7c55e78e0544e7dbca45a9e60a32f5e829abf73eb3fdbf532e2ee92a`
 - `login-0.10.1-minevates.wasm`
   sha256 `3a5fb95d8f99250431c8cf912b2f0e026bf99156077dd93bcb80f8753ac01e4e`
 - `oldpvp-minevates.wasm`

@@ -234,6 +234,10 @@ fn look_around(st: &mut State, server: &Server) {
 
 /// A player opens a grave: items go back where they were, what finds no room stays.
 fn open(st: &mut State, p: &Player, id: u64) {
+    // MINEVATES PATCH: died between the click and the opening: the respawn empties the inventory, so the items stay here
+    if p.get_health() <= 0.0 {
+        return;
+    }
     let th = st.cfg.thai();
     let now = c::now_secs();
     let admin = p.has_permission(&format!("{NS}:admin"));
@@ -391,6 +395,10 @@ fn on_tick(server: Server) {
                 hide(st, *id);
                 if let Some(g) = st.yard.graves.iter().find(|g| g.id == *id) {
                     c::log_info(&format!("grave {} of {} ran out with {} item(s)", g.id, g.owner_name, g.items.len()));
+                    // MINEVATES PATCH: or the arrow would go away with no reason
+                    if let Some(p) = c::game::online(&server, &g.owner) {
+                        c::tell(&p, &msg(st.cfg.thai(), "&cหลุมศพของคุณหมดเวลาแล้ว ของข้างในหายไป", "&cO tempo do seu tumulo acabou e os itens dele se foram"));
+                    }
                 }
             }
             st.yard.graves.retain(|g| !gone.contains(&g.id));
