@@ -14,8 +14,9 @@ bot Ana "wait 9; respawn; wait 8; interact type=70; wait 0.3; cmd kill Ana; wait
 c "op Ana"; c "gamemode survival Ana"; c "tp Ana 0.5 101 0.5"; sleep 1
 c "fill -8 97 -8 8 100 8 minecraft:stone"; c "give Ana minecraft:diamond 7"; sleep 1; c "kill Ana"
 espera 15 grep -q RESPAWNING "$L"; sleep 1; c "tp Ana 1.5 101 0.5"
-confere "clicou no cranio e morreu logo depois" espera 15 grep -q "SENT /kill Ana" "$L"
-N=$(linha)
+espera 15 grep -q "^INTERACTED" "$L"; N=$(grep -n "^INTERACTED" "$L" | head -1 | cut -d: -f1)
+confere "clicou no cranio" test -n "$N"
+confere "e morreu logo depois" espera 5 desde "${N:-999999}" "^HEALTH 0 "
 confere "renasceu" espera 10 desde "$N" "^RESPAWNING"
 confere "os itens continuam no tumulo" grep -q diamond $G
 confere "o jogo nao disse que voltaram" nao grep -q "voltaram" "$L"

@@ -24,6 +24,7 @@ use pumpkin_plugin_api::wit::pumpkin::plugin::event::EntityInteractionAction;
 use pumpkin_plugin_api::wit::pumpkin::plugin::world::Entity;
 use pumpkin_plugin_api::{BillboardMode, Context, EntityDisplayExt, EntityType, GameRule, GameRuleValue, ItemDisplayMode, ItemStack, Plugin, PluginMetadata, Server, register_plugin};
 
+// MINEVATES PATCH: `guia.rs` is ours
 use crate::guia::{self, Guia};
 use crate::defs::{self, CHEST, Config, FEET, Grave, HEAD, Kept, LEGS, MAX_ITEM, NS, OFF_HAND, Yard};
 
@@ -39,6 +40,7 @@ struct Shown {
     hit: i32,
 }
 
+// MINEVATES PATCH: `pub(crate)` for `guia.rs`
 pub(crate) struct State {
     pub(crate) cfg: Config,
     pub(crate) yard: Yard,
@@ -244,6 +246,7 @@ fn open(st: &mut State, p: &Player, id: u64) {
     let Some(at) = st.yard.graves.iter().position(|g| g.id == id) else { return };
     let g = st.yard.graves[at].clone();
     if !g.may_open(&st.cfg, &c::game::key(p), admin, now) {
+        // MINEVATES PATCH: the arrow does not cover this warning
         guia::esperar(st, p);
         let wait = (g.made + u64::from(st.cfg.public_minutes) * 60).saturating_sub(now);
         c::action_bar(p, &msg(th, &format!("&cหลุมศพของ {}{}", g.owner_name, if st.cfg.public_minutes > 0 { format!(" &7(เปิดได้ทุกคนในอีก {})", defs::span(th, wait)) } else { String::new() }), &format!("&cEste e o tumulo de {}{}", g.owner_name, if st.cfg.public_minutes > 0 { format!(" &7(qualquer um pode abrir em {})", defs::span(th, wait)) } else { String::new() })));
@@ -406,7 +409,7 @@ fn on_tick(server: Server) {
         }
         look_around(st, &server);
     }
-    // After the graves that ran out are gone, or their owner would still be told to go there
+    // MINEVATES PATCH: after the graves that ran out are gone, or their owner would still be told to go there
     if st.tick >= 40 && st.tick % guia::PASSO == 0 {
         guia::on_tick(st, &server);
     }
@@ -539,7 +542,9 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             if !mudou {
                 return vec![msg(th, "&7ไม่มีลูกศรให้ซ่อน", "&7Nenhuma seta para esconder")];
             }
-            save(st);
+            if !save(st) {
+                return vec![msg(th, "&6ซ่อนลูกศรแล้ว แต่บันทึกไม่ได้", "&6Seta escondida, mas nao consegui salvar: ela pode voltar se o servidor reiniciar")];
+            }
             vec![msg(th, "&7ซ่อนลูกศรแล้ว ดูพิกัดได้ที่ &f/graves", "&7Seta escondida ate a proxima morte. As coordenadas continuam em &f/tumulo")]
         }
         Some("tp") if admin => {
@@ -621,7 +626,9 @@ impl Plugin for Graves {
         // MINEVATES PATCH: `/tumulo`, and literals for Tab as in `claims` (no `.suggest()`: it panics Pumpkin on TTY consoles)
         let mut cmd = Command::new(&[NS.to_owned(), "grave".to_owned(), "tumulo".to_owned()], "Seus tumulos. Use /tumulo ajuda").execute(Cmd(None));
         for lit in ["abrir", "esconder", "ajuda"] {
-            cmd = cmd.then(CommandNode::literal(lit).execute(Cmd(Some(lit))));
+            // More words after it are fine (`/tumulo abrir 1`), as before the literals
+            let resto = CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd(Some(lit)));
+            cmd = cmd.then(CommandNode::literal(lit).execute(Cmd(Some(lit))).then(resto));
         }
         let cmd = cmd.then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd(None)));
         context.register_command(cmd, &format!("{NS}:use"));
@@ -639,6 +646,7 @@ impl Plugin for Graves {
         if let Ok(mut guard) = STATE.lock()
             && let Some(st) = guard.as_mut()
         {
+            // MINEVATES PATCH: no arrow or fake block stays on a screen
             guia::fim(st, &context.get_server());
             let ks: Vec<String> = st.janelas.keys().cloned().collect();
             for k in ks {

@@ -52,6 +52,7 @@ impl Area {
 
 impl Default for Config {
     fn default() -> Self {
+        // MINEVATES PATCH: `sem_tumulo` and `guia`
         Config { language: "th".into(), expire_minutes: 120, public_minutes: 30, take_armor: true, sem_tumulo: Vec::new(), guia: false }
     }
 }

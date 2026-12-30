@@ -9,7 +9,7 @@ desde() { tail -n +$(($1 + 1)) "$L" | grep -q -- "$2"; }
 linha() { wc -l < "$L"; }
 G=plugins/data/graves/graves.json
 
-bot Ana "wait 8; respawn; wait 14; respawn; wait 8; cmd grave abrir; wait 9; tab tumulo; wait 1; cmd tumulo ajuda; wait 1; cmd tumulo; wait 1; cmd tumulo esconder; wait 20; quit"
+bot Ana "wait 8; respawn; wait 14; respawn; wait 8; cmd grave abrir 2; wait 9; tab tumulo; wait 1; cmd tumulo ajuda; wait 1; cmd tumulo; wait 1; cmd tumulo esconder; wait 20; quit"
 c "gamemode survival Ana"; c "tp Ana 0.5 101 0.5"; sleep 1
 c "fill -8 97 -8 52 100 8 minecraft:stone"; c "give Ana minecraft:dirt 5"; sleep 1; c "kill Ana"
 espera 15 grep -q RESPAWNING "$L"; sleep 1
@@ -30,6 +30,7 @@ confere "/tumulo esconder responde" espera 15 desde "$N" "CHAT.*Seta escondida"
 confere "escondida: o feixe apaga" espera 3 desde "$N" "^BLOCK 0 100 0 1\$"
 sleep 1; N=$(linha); sleep 4
 confere "escondida: sem seta" nao desde "$N" "BAR.*Seu tumulo"
-confere "escondida: o tumulo continua guardado" grep -q '"sem_guia": true' $G
+# Os dois: o 2o ja tinha a marca, de quando foi aberto com o inventario cheio
+confere "escondida: fica gravado no outro tumulo tambem" test "$(grep -c '"sem_guia": true' $G)" -eq 2
 confere "escondida: os itens tambem" grep -q 'dirt' $G
 fim
